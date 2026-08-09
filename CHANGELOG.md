@@ -1,0 +1,517 @@
+# CHANGELOG
+
+## 2026-08-08 (10) — new: `MAX_INTERFACE.md`, and two README corrections
+
+Follow-up from checking what a Max/MSP-side collaborator would
+actually need: is darkness the only gap between what `Main.py` sends
+and what `Stargazer.maxpat` routes? Checked by parsing the patch's
+JSON directly (`route`/`o.route` object text) rather than trusting
+docs or assuming.
+
+**Finding: no, 5 gaps, not 1.** `/moon/phase`, `/moon/phase_index`,
+`/moon/waxing`, `/clouds/density_perceptual`, `/stars/darkness`,
+`/stars/mag_limit`, and `/time/is_night` are all sent by `Main.py` but
+have zero matching route leaf anywhere in `Stargazer.maxpat` — plus
+`/wind/*`'s routing status is unclear (only a prefix splitter found,
+no confirmed named-leaf routing downstream). Also found: `/stars/
+visible_named` is still routed in the patch but no Python script has
+sent it since the star list went dynamic — a dead route, harmless but
+worth knowing about.
+
+### Added
+
+- **`MAX_INTERFACE.md`** — full OSC contract reference: every address
+  `Main.py` sends, its port/type/range, and wired-vs-not status
+  verified directly against the patch file, plus a prioritized action
+  list for whoever wires up the missing routes.
+
+### Fixed — `README.md`
+
+- The OSC address table's header previously stated every listed
+  address is "consumed by `Stargazer.maxpat`'s `route`/`o.route`
+  objects" — not true for several rows, per the above. Now points to
+  `MAX_INTERFACE.md` instead of asserting that.
+- The Max setup instructions said "start `Main.py` (or `stargazer.py`)"
+  as if interchangeable — they aren't; `stargazer.py` sends several of
+  the same concepts under different addresses entirely (`/moon/
+  phase_name` not `/moon/phase`, `/weather/*` not `/clouds/*` +
+  `/wind/*`, `/stars/count_above_horizon` not `/stars/count`) and
+  would silently starve most of the patch's routes. Corrected to say
+  `Main.py` only.
+
+---
+
+## 2026-08-08 (9) — fix: `Main.py`'s one-shot startup burst could be missed entirely
+
+Root cause of the `0.42` vs `0.50` investigation a few entries up:
+`Main.py` sent its full update (moon/clouds/stars/wind/sky) exactly
+once immediately on startup, then went quiet for a full
+`SLOW_INTERVAL` (5 minutes). UDP has no delivery guarantee and no
+"listener not ready yet" signal, so if `listen/osc_to_sound.py` (or
+Max) wasn't already bound to the port at that exact instant — e.g.
+started a few seconds after `Main.py`, an entirely normal thing to do
+— that one message was simply gone, and the listener was stuck on its
+placeholder default for however long was left until the next
+5-minute mark. Confirmed via direct comparison: `Main.py`'s own
+`[STARS]` log showed the correctly-computed `Darkness: 0.4194`; the
+listener was still showing `0.50` regardless.
+
+### Fixed — `Python Files/Main.py`
+
+- **`STARTUP_RESEND_OFFSETS = [0, 5, 15]`**: the startup burst now
+  fires at `t=0s`, `t=5s`, and `t=15s` after launch instead of once,
+  before falling back to the normal every-`SLOW_INTERVAL` cadence
+  (measured from the last of those resends). Covers any realistic
+  "started the two scripts within ~15s of each other, in either
+  order" case, without adding any actual delivery-guarantee machinery
+  — still fire-and-forget UDP, just resent a few times while it's
+  cheap to do so (process startup only, not ongoing).
+- Verified: isolated simulation of the new timing logic against a
+  321-second synthetic clock — sends land at exactly `[0, 5, 15,
+  315]`, confirming no double-fire (an earlier draft of this fix had
+  the `t=0` send satisfy both the startup-resend and normal-interval
+  checks simultaneously, causing a redundant extra API call around
+  `t=1s` — caught and fixed before landing). Underlying darkness
+  compute-and-send mechanics re-tested on a scratch port to confirm
+  unchanged. Live end-to-end already independently confirmed by
+  restarting `Main.py` against an already-running listener — status
+  line moved `0.50 → 0.42` within the expected window.
+
+---
+
+## 2026-08-08 (8) — stale-data awareness in `listen/osc_to_sound.py`
+
+Follow-up from a live-testing report: killing `Main.py` (Ctrl+C)
+didn't stop the audio — expected, since UDP has no "sender
+disconnected" signal and the audio engine just keeps rendering from
+whatever `STATE` it last had, forever. Explicitly scoped as an
+*awareness* fix, not a behavior change: audio still plays from
+frozen/last-known values while stale, it's just now surfaced rather
+than silent.
+
+### Added
+
+- **`STATE.last_message_time`**, touched by all four OSC handlers
+  (`handle_moon`/`handle_clouds`/`handle_time`/`handle_stars`) on any
+  recognized message, not just the specific leaf values used.
+- **`STALE_AFTER_SECONDS = 5.0`** threshold, checked against
+  `/time/*` traffic specifically (via being one of the four handlers)
+  since it's the one signal both `Main.py` (every 1s) and
+  `demo_sender.py` (every 0.1s) send continuously regardless of their
+  other data's update cadence — real `Main.py`'s moon/clouds/stars only
+  refresh every 5 minutes by design, so those alone would false-flag
+  every quiet stretch between updates as "dead."
+- `_print_toggle_status()` now prints a `⚠ STALE — no OSC data received
+  in Ns...` line once the gap exceeds that threshold;
+  `_status_snapshot()`/`status_watcher()` include the stale boolean, so
+  the existing auto-refresh mechanism ((4) in this log) fires the
+  warning the moment it actually goes stale — not spammed every poll
+  while it remains so — and clears automatically once data resumes.
+- Verified: simulated a message arriving, then a >5s gap, then a
+  message resuming — confirmed the warning appears exactly once on the
+  transition to stale and disappears exactly once data resumes.
+
+---
+
+## 2026-08-08 (7) — documented: darkness model's sensitivity near a bundled city's own coordinate
+
+No code change — a limitation of `estimate_darkness()` found while
+comparing real values (current IP location vs. Houston, TX vs. Boston,
+MA per request), added to `SCIENCE.md` §1. Querying a point almost
+exactly on one of the CSV's ~34k city coordinates lets
+`MIN_DISTANCE_KM=1.0` plus the `^2.5` falloff let that single city's
+population dominate the sum near-independent of everything else.
+Concretely: the CSV's own "Cypress, TX" coordinate gave `darkness =
+0.0995`, a real point ~10km away in the same town gave `darkness =
+0.4194` — a >4x swing from moving 10km within what's realistically the
+same suburb, because the closer point happened to sit almost exactly on
+the dataset's registered coordinate. See `SCIENCE.md` for the full
+breakdown (which city dominates at each point, and why it doesn't show
+up the same way for a city as large as Houston).
+
+---
+
+## 2026-08-08 (6) — moon drone: dialed back after "jarring"
+
+Follow-up from listening to (4)'s louder moon — worked (audible now)
+but reported "jarring." Amplitude target `(0.15 + 0.25 × illumination)`
+→ `(0.10 + 0.16 × illumination)`; overtone mix `0.3×` → `0.2×`.
+Frequency range (140–280 Hz) unchanged. Verified: RMS at the loudest
+case (full moon, above horizon, night boost maxed) `0.32 → 0.21` — down
+~35%, still above the original 60–180Hz version's `0.18` but at a
+frequency range that's actually audible rather than relying on raw
+loudness to compensate. `LISTEN.md`'s sonic-parameters table updated to
+match.
+
+---
+
+## 2026-08-08 (5) — moon drone audibility, sonic-parameters reference doc
+
+Follow-up from a live-listening report: "I cannot hear the moon at all."
+
+### Fixed — `listen/osc_to_sound.py`
+
+- **Moon drone was effectively inaudible on typical speakers.** It was
+  a bare sine at `60–180 Hz`, amplitude `~0.08–0.26` pre-mix — both a
+  frequency range small/laptop speakers reproduce poorly and quieter
+  than the cloud/star layers it was competing with. Raised to
+  `140–280 Hz`, raised amplitude to `~0.15–0.40`, and added a quiet
+  (`0.3×`) octave-up overtone phase-locked to the fundamental purely
+  for presence — not a tonality redesign, just making it audible.
+  Verified: isolated the moon voice (clouds/stars muted, full moon,
+  above horizon, night boost maxed) and measured RMS — `0.18 → 0.32`
+  (~1.8×, ~+5dB) at the loudest case.
+
+### Added
+
+- **`listen/LISTEN.md` "Sonic parameters reference"** — every tunable
+  constant in `AudioEngine.render_block()` (moon frequency/amplitude/
+  overtone, cloud loudness/muffling-kernel, star density-curve/
+  cooldown/trigger-probability/grain-ceiling/per-grain envelope, plus
+  the global sample rate/block size/limiter), so tuning by ear means
+  changing a documented number instead of hunting through the function.
+
+---
+
+## 2026-08-08 (4) — demo: fixed real darkness, mute-stars silence bug, live status refresh
+
+Follow-up from live-testing the scoped-down demo pair against real speakers.
+
+### Fixed — `listen/osc_to_sound.py`
+
+- **`s` (mute_stars) didn't actually silence stars.** `density` was
+  correctly zeroed, but `trigger_prob`'s `0.15` floor and
+  `MIN_GRAINS=2` both stay `> 0` even at `density=0`, so new blips kept
+  firing (quietly, but audibly) while "muted"; any grain already
+  ringing when mute was pressed also wasn't cut, so up to 0.5s of
+  decay tail leaked through every time. Fixed by gating the spawn
+  condition on `not mute_stars` directly, and explicitly zeroing
+  `star_l`/`star_r` post-mix whenever muted. Verified: direct
+  `AudioEngine` exercise at `darkness=1.0` (the worst case for
+  leakage) — 0 grains spawned across ~4.6s of blocks while muted,
+  normal spawning (4 grains alive) resumed immediately on unmuting.
+- **The toggle status line could show a stale `darkness in use for
+  stars: 0.50` indefinitely.** It only printed once at startup and
+  again on each keypress — if the real value arrived after that
+  startup print and you didn't happen to press a key, the `0.5`
+  placeholder default (`STATE.stars_darkness`'s initial value) just
+  sat on screen looking like a live reading. Replaced the
+  print-on-keypress-only model with a `status_watcher()` background
+  thread that reprints whenever the toggle/darkness snapshot actually
+  changes (polled every 0.2s) — so it self-corrects moments after
+  startup without needing a keypress, and continues to track any
+  future changes live. Verified: simulated the placeholder→real-value
+  transition directly, confirmed an unprompted reprint within 0.2s.
+- Removed the `— press again to undo` suffix from the toggle status
+  line per feedback that it wasn't useful.
+
+### Changed — `listen/demo_sender.py`
+
+- **`/stars/darkness` is no longer an oscillating sine wave.** It's
+  now computed once at startup via `sky_model.estimate_darkness()`
+  (imported — the one exception to this file's previous "zero project
+  imports" rule; still no network call or API key involved, since
+  `estimate_darkness()` only reads the bundled CSV — see updated
+  module docstring) for a hardcoded location, then held fixed for the
+  entire run. Moon and clouds are untouched and still oscillate.
+  Default location: **Boston, MA** (`42.3601, -71.0589`, also
+  `Main.py`'s own IP-lookup-failure fallback) → real computed
+  `darkness=0.0209`, Bortle ~9. Override with `--lat`/`--lon`.
+- Startup now prints the fixed darkness value and Bortle class
+  up front, e.g. `Darkness fixed at 0.0209 (Bortle ~9) for (42.3601,
+  -71.0589)`.
+
+### Verified
+
+- Syntax check on both files.
+- Direct `AudioEngine.render_block()` exercise for the mute-stars fix
+  (see above).
+- Live UDP smoke test: ran `demo_sender.py` against a bare OSC
+  listener for 2s — 19/19 received `/stars/darkness` messages carried
+  the identical fixed value (no drift).
+- `status_watcher()` exercised directly against a simulated
+  placeholder→real-value transition.
+- Confirmed no leftover processes or port bindings after each test run.
+
+---
+
+## 2026-08-08 (3) — fix: darkness→star-density was nearly linear, flattening a ~47x real difference into "marginally different"
+
+**Backfilled entry** — this work happened (and was verified) in an
+earlier session, but was never actually written up here; caught and
+fixed only when asked directly whether it had been documented. The
+numbers below were re-measured independently just now to confirm the
+fix is still in place, rather than only trusting the original report.
+
+**The complaint:** a light-polluted (suburban) sky and a pristine dark
+sky are dramatically different experiences — real visible star counts
+differ by **~47x** between them (measured via
+`sky_model.visible_stars()`: ~224 stars in urban Tokyo vs. ~10,608 in
+rural Wyoming) — but `listen/osc_to_sound.py`'s star-twinkle generator
+was only sounding "marginally different" between the two, not
+dramatically so.
+
+**Root cause:** `/stars/darkness` is already a log-compressed 0-1 proxy
+for that ~47x real-world range (see `sky_model.estimate_darkness()`),
+but the twinkle generator was mapping it back into audible density
+*linearly* — flattening the non-linearity right back out. A first
+attempt (exponential shaping on trigger-probability alone, plus a
+grain-count ceiling) barely helped (~2.5x contrast) — the actual
+bottleneck was a **fixed cooldown/grain-life ratio**: with a constant
+gap between blip attempts, average grains-alive is bounded regardless
+of how high trigger probability goes, putting a hard ceiling on max
+audible busyness no exponential curve on probability alone could get
+past.
+
+**The fix:** two parts, both now documented in `LISTEN.md`'s sonic-
+parameters table:
+- `density = (e^(K·darkness) − 1) / (e^K − 1)`, `K = DARKNESS_CURVE_K =
+  4.5` (`≈ ln(47)`, rounded up for headroom) — convex, so most of the
+  audible change is concentrated in the last stretch toward truly dark,
+  matching the real ~47x relationship instead of a straight line.
+- Critically, **the cooldown gap between blip attempts itself now
+  scales with density** (`2.5s` apart at `density≈0` down to `0.08s`
+  at `density=1`), removing the fixed-ratio ceiling that capped the
+  first attempt.
+
+**Verified** (re-measured independently in this session, not just
+carried over from the original report): 8s of blocks at each extreme,
+`darkness=0.0` vs `darkness=1.0`, moon/clouds muted to isolate stars —
+**27.6x contrast in average grains alive** (`0.17 → 4.81`) and **14.6x
+contrast in RMS loudness** (`0.0101 → 0.1484`). Confirms the fix is
+still active and effective regardless of which script (`demo_sender.py`
+or `Main.py`) is feeding `osc_to_sound.py` the darkness value, since
+this logic lives entirely on the receiving side.
+
+Also fixed in the same original (undocumented) pass, per the earlier
+report: the toggle status line's on/off labels were inverted (`mute_*
+= False`, i.e. *not* muted, was printing as "off" instead of "ON"), and
+the cloud noise bed's `0.03` ambient floor wasn't actually silenced by
+the clouds mute toggle. Independently re-verified just now, separately
+from the grain-density numbers above: `mute_clouds=True` at
+`density_perceptual=1.0` (the case that would have leaked the most)
+produces exactly `0.0` RMS output — the floor fix still holds.
+
+---
+
+## 2026-08-08 (2) — demo scoped to exactly 3 signals
+
+Follow-up from a design discussion: the demo pairing
+(`demo_sender.py` + `osc_to_sound.py`) was carrying data/complexity
+(wind, 12 individually-tracked stars) that TODO.md's own v1 scope
+never asked for — it was inherited from the original per-star Max
+architecture (`FM_PATCH.maxpat`'s one-voice-per-star design) without
+being re-questioned for fit. Trimmed both files down to exactly:
+stellar density, moon illumination/phase, perceived cloud cover — plus
+time-of-day, kept because it gates the moon voice's loudness rather
+than being an unrelated 4th signal.
+
+**Note:** this only touches the `listen/` demo pair. `Main.py`,
+`stargazer.py`, and the Max patch are untouched — they still send/use
+the full data set (wind, sky color, per-star positions) for the real
+experience this demo doesn't attempt to reproduce.
+
+### Changed — `listen/osc_to_sound.py`
+
+- **Removed wind entirely** — no `/wind/*` handling, no wind
+  contribution to the noise bed. The noise bed is cloud-only now:
+  `/clouds/density_perceptual` drives both its loudness *and* how
+  muffled/dull it sounds (more cloud = duller), replacing wind's old
+  role in shaping brightness. No data-driven stereo pan source remains
+  for it, so it's centered.
+- **Removed all per-star tracking** — no more `Star` dataclass, no
+  `STATE.stars` dict, no `/stars/star<N>/*` handling. Replaced the
+  "loop over up to 12 stars, each independently rolling dice with its
+  own cooldown" spawn logic with **one** generator: a single
+  darkness-scaled trigger probability, pitch/pan randomized per grain
+  instead of sourced from a specific star's magnitude/x-position.
+- **The twinkle generator's simultaneous-grain ceiling now also scales
+  with darkness** (`MIN_GRAINS=2` at darkness 0 → `MAX_GRAINS=10` at
+  darkness 1, was a flat `10`), on top of the trigger-probability
+  scaling already there — a bigger, more intentional contrast between
+  "a few dim stars" and "a celestial ocean full of sparkles" per
+  TODO.md's own phrasing, not just a quieter/busier version of the same
+  density.
+- **New toggle key `d`**: forces `/stars/darkness` to a pristine `1.0`
+  regardless of what's actually arriving — a live "what would this
+  sound like without light pollution" A/B, distinct from the existing
+  mute toggles. `TOGGLE_KEYS` dropped `w` (mute_wind, removed with
+  wind) accordingly: now `m`/`c`/`s`/`d`.
+- Dropped `/clouds/density`'s local-gamma-curve fallback — `Main.py`,
+  `stargazer.py`, and `demo_sender.py` all now send
+  `/clouds/density_perceptual` directly, so the fallback path this
+  demo never actually needed was removed rather than left dead.
+- Verified: syntax check, direct `AudioEngine.render_block()` exercise
+  across the full darkness range / all mute combinations / the
+  override (all outputs finite, override confirmed to produce
+  pristine-range output even with darkness=0 incoming), a live
+  `demo_sender.py` → `osc_to_sound.py` run over real UDP, and a 200-
+  block Monte Carlo of grains-alive at each darkness extreme (~1.5 avg
+  at darkness=0, ~3.3 avg at darkness=1, both well under their
+  respective ceilings — expected, ceiling is a safety cap not a
+  target).
+
+### Changed — `listen/demo_sender.py`
+
+- Removed the `/wind/*` messages and the whole 12-iteration fake-star
+  loop. Now sends exactly: `/moon/illumination`, `/moon/above_horizon`,
+  `/moon/phase_index`, `/moon/waxing`, `/clouds/density_perceptual`,
+  `/time/night_depth`, `/time/is_night`, `/stars/darkness`. Phase
+  index/waxing are derived from the same illumination sine wave it
+  already animates, so they stay internally consistent with each
+  other rather than being independently-faked numbers.
+
+---
+
+## 2026-08-08 (1) — fix: Skyfield cache location, demo_sender.py parity
+
+Follow-up from a user report ("hip_main.dat is taking around 1 minute
+to load").
+
+### Fixed
+
+- **`sky_model.py` now pins Skyfield's download cache to
+  `data/skyfield_cache/`**, instead of using the default loader, which
+  caches in whatever directory the process happens to be launched from.
+  Running `Main.py`/`stargazer.py` from a different working directory
+  on different occasions was silently re-downloading the ~53MB
+  Hipparcos catalog + ~17MB DE421 ephemeris every time — almost
+  certainly the cause of the reported ~1-minute load. Verified fixed:
+  timed a run from an unrelated `cwd` (`/tmp`) after the fix — ~1s,
+  cache correctly reused, nothing re-downloaded, no stray files left
+  behind at the invocation directory.
+- Moved the two large files that had already been downloaded to the
+  project root (`de421.bsp`, `hip_main.dat`) into the new pinned cache
+  dir, and added `data/skyfield_cache/` to `.gitignore`.
+- Own bug, caught by re-testing after the above: an `Edit` to
+  `sky_model.py` briefly left `_load_ephemeris()` missing its `return`
+  statement (silently returning `None`) with a stray unreachable
+  duplicate line left in `timescale()`. Fixed and re-verified before
+  reporting this as done.
+
+### Changed
+
+- **`listen/demo_sender.py` now sends the v1 additions** it was
+  previously fully silent on: `/stars/darkness` (slowly oscillating, to
+  audibly demonstrate `osc_to_sound.py`'s darkness-scaled twinkle
+  rate), `/clouds/density_perceptual`, and `/moon/phase_index` /
+  `/moon/waxing` (derived from the same illumination cycle it already
+  animates, so the two stay consistent with each other). `NUM_STARS`
+  bumped from `6` to `12` to match `sky_model.MAX_STAR_SLOTS` /
+  how many slots `Stargazer.maxpat` actually routes. Previously,
+  pairing `demo_sender.py` with `osc_to_sound.py` didn't exercise any
+  of the v1 stellar-density/cloud-perceptual/moon-phase work at all —
+  it now does, without needing real credentials.
+
+---
+
+## 2026-08-07 — v1 redesign implemented
+
+Implements the three "enough for v1" sonification items from `TODO.md`
+(stellar density, perceptual cloud cover, defined moon phases) plus the
+two Demo application features, per the plan in `v1_redesign.md`. See
+`SCIENCE.md` for the models/equations/sources behind the new numbers.
+
+### Added
+
+- **`Python Files/sky_model.py`** — new shared module. `Main.py` and
+  `stargazer.py` both now call into this instead of each carrying their
+  own copy of star/distance/moon logic, which is how they'd drifted
+  apart before (two different `BRIGHT_STARS` lists, two distance
+  formulas, two moon fetchers).
+- **`data/cities_population.csv`** — bundled GeoNames `cities15000`
+  dump (~34k places, name/country/lat/lon/population), used to estimate
+  location-based light pollution via Walker's Law. No new API key, no
+  live network call at runtime.
+- **`SCIENCE.md`** — models, equations, sources, and known limitations
+  behind every number `sky_model.py` produces.
+- **`v1_redesign.md`** — the design doc this implementation followed.
+- New OSC addresses (see `README.md`'s address table for the full,
+  current list): `/stars/mag_limit` (now dynamic, was a fixed
+  `stargazer.py`-only constant), `/stars/darkness`,
+  `/clouds/density_perceptual`, `/moon/phase_index`, `/moon/waxing`.
+  `stargazer.py` also now sends a per-star breakdown
+  (`/stars/star<N>/*`), matching `Main.py`'s shape, which it never did
+  before.
+- **Live layer toggles in `listen/osc_to_sound.py`** — press `m` / `w`
+  / `c` / `s` while it's running (interactive terminal only) to
+  mute/un-mute moon / wind / clouds / stars, for isolating one feature
+  at a time.
+
+### Changed
+
+- **Stellar density is now real, location-aware, and dynamic**, in both
+  `Main.py` and `stargazer.py`:
+  - `Main.py` previously guessed `visible_star_count = 2000 -
+    illumination*1800` (moon-only, no location) and sent a hardcoded
+    20-star array. It now filters the real Hipparcos catalog (~118k
+    stars) by a limiting magnitude derived from this location's
+    Walker's-Law darkness estimate plus current moonlight — same
+    mechanism `stargazer.py` already used for its aggregate stats, now
+    shared and dynamic on both sides.
+  - `stargazer.py` previously filtered the catalog against a **static**
+    `STAR_MAG_LIMIT` (`.env`, default `6.0`) that ignored location and
+    moonlight entirely. That's now the *optional* manual override
+    (`STAR_MAG_LIMIT` still works if set); left unset, the limit is
+    computed dynamically via `sky_model.limiting_magnitude()`, same as
+    `Main.py`.
+- **Cloud cover is now perceptually shaped.** Both entry points send a
+  new `/clouds/density_perceptual` alongside the existing raw
+  `/clouds/density` (nothing that depended on the raw value breaks).
+  `listen/osc_to_sound.py` prefers the perceptual value when present,
+  and falls back to computing the same curve locally when paired with
+  `demo_sender.py` (which doesn't send it).
+- **Moon phase is now more than illumination.** `Main.py` already sent
+  `/moon/phase` (a correction to an earlier claim made mid-design-
+  discussion that it didn't — it did); what was actually missing on
+  both entry points was a numeric ordinal (`/moon/phase_index`) and an
+  explicit waxing/waning bit (`/moon/waxing`), both now derived from
+  AstronomyAPI's phase string rather than by diffing illumination
+  between updates.
+- **`stargazer.py` now calls `load_dotenv()`.** Pre-existing gap, found
+  while smoke-testing this change: it never read the project's `.env`
+  file at all, only variables already exported in the calling shell —
+  silently defeating the README's `.env`-based setup instructions for
+  this entry point specifically. Now consistent with `Main.py`/`moon.py`.
+- **`Main.py`'s `SLOW_INTERVAL` fixed from `10` to `300`.** The comment
+  said "5 minutes" and the README documents 5-minute updates, but the
+  actual value was `10` (seconds) — meaning every run was hitting
+  AstronomyAPI and OpenWeatherMap every 10 seconds instead of every 5
+  minutes. Also a pre-existing bug, found while reading through the
+  loop to wire in the new star engine.
+- **`Main.py`/`stargazer.py` no longer make redundant moon API calls.**
+  `Main.py`'s old `run_stars()` made its own separate AstronomyAPI
+  request just to re-fetch moon illumination that `run_moon()` had
+  already fetched moments earlier in the same cycle; it now reads a
+  small shared `MOON_STATE` populated by `run_moon()` instead.
+
+### Removed
+
+- `Main.py`'s hardcoded 20-star `BRIGHT_STARS` list, and its
+  `normalise_distance()`/`altitude_azimuth_to_xy()` helpers — superseded
+  by `sky_model.visible_stars()`, which computes the same shape of data
+  (x/y/twinkle/magnitude/distance) from the real catalog instead.
+- `/stars/visible_named` (was: how many of the fixed 20 named stars
+  were above the horizon). No equivalent concept exists once stars come
+  from the full catalog rather than a small named list — dropped rather
+  than sending a number nothing meaningful backs.
+- `stargazer.py`'s local `compute_stars()` catalog-loading/filtering
+  logic and its local `bv_to_temperature_k()` — both now live once in
+  `sky_model.py`.
+
+### Known follow-ups (not done here)
+
+- `listen/osc_to_sound.py` receives `/moon/phase_index` and
+  `/moon/waxing` nowhere yet — the moon voice there is still
+  illumination-only. Making waxing/waning audible (e.g. a pitch-drift
+  direction) is still open; see `LISTEN.md`.
+- `data/cities_population.csv` only includes places with population >
+  15,000 — see `SCIENCE.md` for what that misses.
+- The `Max Patches/` side wasn't touched — the new OSC addresses aren't
+  wired into `Stargazer.maxpat` yet, only into `Main.py`/`stargazer.py`
+  (senders) and `listen/osc_to_sound.py` (the Max-free listener).
+- Per `v1_redesign.md`, the "Demo" scope (better tonality, live toggles)
+  was assumed to target the `listen/` Python stack rather than the Max
+  patch — flagged there as an assumption, not explicitly confirmed.
+- The "Production" TODO items (sky-scanning mode, Max-free deployment)
+  are explicitly out of scope for this round.

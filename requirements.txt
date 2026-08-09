@@ -1,0 +1,6 @@
+requests
+python-osc
+skyfield
+pandas
+astropy
+python-dotenv
