@@ -62,7 +62,8 @@
       "Bash(python3 -m py_compile listen/osc_to_sound.py listen/demo_sender.py)",
       "Bash(python3 -m py_compile osc_to_sound.py)",
       "Bash(python3 -m py_compile \"Python Files/Main.py\")",
-      "Bash(python3 *)"
+      "Bash(python3 *)",
+      "Bash(grep -v \"^/home/bavesh/Documents/STELLAR_AUDIO/Python Files/stargazer.py$\")"
     ]
   }
 }

@@ -2,6 +2,7 @@ import base64
 import math
 import os
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Optional
 
 import requests
@@ -27,6 +28,7 @@ class Config:
     time: str
     osc_host: str
     osc_port: int
+    star_osc_port: int
     star_mag_limit_override: Optional[float]
 
 
@@ -46,15 +48,33 @@ def load_config() -> Config:
     # right now. See sky_model.py / SCIENCE.md / v1_redesign.md.
     raw_override = os.getenv("STAR_MAG_LIMIT")
 
+    # DATE/TIME default to *now* — was hardcoded to a fixed
+    # "2026-02-24"/"20:00:00", so running this without explicitly
+    # setting both env vars silently computed moon/star data for that
+    # one fixed moment instead of the actual current sky, no error or
+    # warning either way. Still fully overridable (e.g. for a
+    # reproducible test run, or a cron job snapshotting a specific
+    # time) via the same DATE/TIME env vars as before.
+    _now = datetime.now()
+    default_date = _now.strftime("%Y-%m-%d")
+    default_time = _now.strftime("%H:%M:%S")
+
     return Config(
         astronomy_app_id=app_id,
         astronomy_app_secret=app_secret,
         latitude=float(os.getenv("LATITUDE", "42.3601")),
         longitude=float(os.getenv("LONGITUDE", "-71.0589")),
-        date=os.getenv("DATE", "2026-02-24"),
-        time=os.getenv("TIME", "20:00:00"),
+        date=os.getenv("DATE", default_date),
+        time=os.getenv("TIME", default_time),
         osc_host=os.getenv("OSC_HOST", "127.0.0.1"),
         osc_port=int(os.getenv("OSC_PORT", "7400")),
+        # Matches Main.py's dual-port split (stars on their own port)
+        # rather than a single-port architecture — see CHANGELOG.md:
+        # the two entry points should share one OSC topology, not
+        # grow incompatible ones, especially since a future per-star
+        # deployment (hundreds of stars) is exactly the case a shared
+        # stars port matters most for.
+        star_osc_port=int(os.getenv("STAR_OSC_PORT", "7401")),
         star_mag_limit_override=float(raw_override) if raw_override else None,
     )
 
@@ -213,6 +233,12 @@ def compute_stars(cfg: Config, darkness: float, moon: dict) -> dict:
 
 def send_osc(cfg: Config, moon: dict, darkness: float, stars: dict, weather: Optional[dict]) -> None:
     c = udp_client.SimpleUDPClient(cfg.osc_host, cfg.osc_port)
+    # Stars get their own client/port, matching Main.py's split rather
+    # than a diverging single-port architecture — see load_config()'s
+    # comment on star_osc_port for why (highest message volume of any
+    # category, and the one most likely to grow, e.g. hundreds of
+    # stars in a future deployment).
+    c_stars = udp_client.SimpleUDPClient(cfg.osc_host, cfg.star_osc_port)
 
     # Moonlight / moonshape
     phase = sm.moon_phase_info(moon["phase_name"])
@@ -226,36 +252,36 @@ def send_osc(cfg: Config, moon: dict, darkness: float, stars: dict, weather: Opt
     c.send_message("/moon/above_horizon", int(moon["above_horizon"]))
     c.send_message("/moon/light_lux", moon["light_lux"])
 
-    # Light pollution / stellar density
-    c.send_message("/stars/darkness", darkness)
-    c.send_message("/stars/mag_limit", stars["mag_limit"])
-    c.send_message("/stars/count_above_horizon", stars["count"])
+    # Light pollution / stellar density — all /stars/* on c_stars now
+    c_stars.send_message("/stars/darkness", darkness)
+    c_stars.send_message("/stars/mag_limit", stars["mag_limit"])
+    c_stars.send_message("/stars/count_above_horizon", stars["count"])
     if stars["avg_mag"] is not None:
-        c.send_message("/stars/avg_mag", stars["avg_mag"])
+        c_stars.send_message("/stars/avg_mag", stars["avg_mag"])
     if stars["brightest_mag"] is not None:
-        c.send_message("/stars/brightest/mag", stars["brightest_mag"])
-        c.send_message("/stars/brightest/altitude", stars["brightest_alt"])
-        c.send_message("/stars/brightest/azimuth", stars["brightest_az"])
+        c_stars.send_message("/stars/brightest/mag", stars["brightest_mag"])
+        c_stars.send_message("/stars/brightest/altitude", stars["brightest_alt"])
+        c_stars.send_message("/stars/brightest/azimuth", stars["brightest_az"])
     if stars["avg_bv"] is not None:
-        c.send_message("/stars/avg_bv", stars["avg_bv"])
+        c_stars.send_message("/stars/avg_bv", stars["avg_bv"])
     if stars["avg_temp_k"] is not None:
-        c.send_message("/stars/avg_temp_k", stars["avg_temp_k"])
+        c_stars.send_message("/stars/avg_temp_k", stars["avg_temp_k"])
     if stars["brightest_bv"] is not None:
-        c.send_message("/stars/brightest/bv", stars["brightest_bv"])
+        c_stars.send_message("/stars/brightest/bv", stars["brightest_bv"])
     if stars["brightest_temp_k"] is not None:
-        c.send_message("/stars/brightest/temp_k", stars["brightest_temp_k"])
+        c_stars.send_message("/stars/brightest/temp_k", stars["brightest_temp_k"])
     # Per-star breakdown (brightest sm.MAX_STAR_SLOTS first) — same
     # shape Main.py sends, so a future consumer doesn't need to care
     # which entry point produced the data.
     for i, star in enumerate(stars["stars"]):
         base = f"/stars/star{i}"
-        c.send_message(f"{base}/x", star["x"])
-        c.send_message(f"{base}/y", star["y"])
-        c.send_message(f"{base}/twinkle", star["twinkle"])
-        c.send_message(f"{base}/magnitude", star["magnitude"])
+        c_stars.send_message(f"{base}/x", star["x"])
+        c_stars.send_message(f"{base}/y", star["y"])
+        c_stars.send_message(f"{base}/twinkle", star["twinkle"])
+        c_stars.send_message(f"{base}/magnitude", star["magnitude"])
         if star["distance_ly"] is not None:
-            c.send_message(f"{base}/distance_ly", star["distance_ly"])
-        c.send_message(f"{base}/distance_norm", star["distance_norm"])
+            c_stars.send_message(f"{base}/distance_ly", star["distance_ly"])
+        c_stars.send_message(f"{base}/distance_norm", star["distance_norm"])
 
     # Cloud cover density/thickness (proxy) + wind direction
     if weather:

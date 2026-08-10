@@ -1,5 +1,66 @@
 # CHANGELOG
 
+## 2026-08-09 (1) — `MAX_INTERFACE.md`: closed the stargazer.py question, noted startup-reliability applies to Max too
+
+Confirmed with the user: no reconciling `stargazer.py`'s address
+naming with `Main.py`'s, since `stargazer.py` was never connected to
+`Stargazer.maxpat` in the first place (zero literal reference to it
+anywhere in the patch — the shared "Stargazer" name is coincidental)
+and isn't intended to be; it's a separate one-shot cron/website tool.
+Simplified `MAX_INTERFACE.md`'s intro accordingly rather than leaving
+it framed as an open reconciliation question.
+
+Also added a note that `(9)`'s startup-burst-resend fix (`Main.py`
+resending at `t=0/5/15s` instead of once) is sender-side and
+protocol-agnostic — it already benefits Max the same way it benefits
+`listen/osc_to_sound.py`, no separate Max-side fix needed.
+
+---
+
+## 2026-08-08 (11) — `stargazer.py`: fixed stale date default, matched `Main.py`'s port split
+
+Follow-up from auditing `stargazer.py` end to end after (10)'s Max
+interface work turned up more divergence between the two entry points
+than just address naming.
+
+### Fixed
+
+- **`DATE`/`TIME` defaulted to a hardcoded `"2026-02-24"`/`"20:00:00"`**
+  instead of "now" — running `stargazer.py` without explicitly setting
+  both env vars silently computed moon/star data for that one fixed
+  moment (as of today, ~5.5 months stale) instead of the actual
+  current sky, with no error or warning either way. Now defaults to
+  `datetime.now()`, still fully overridable via the same `DATE`/`TIME`
+  env vars for reproducible runs or fixed-time snapshots. Verified:
+  `load_config()` now returns today's actual date/time by default.
+
+### Changed
+
+- **Stars now get their own OSC port**, matching `Main.py`'s
+  moon/clouds/wind on one port + stars on a dedicated second port
+  split, instead of `stargazer.py`'s previous single-port-for-
+  everything architecture. New `STAR_OSC_PORT` config (default
+  `7401`, matching `Main.py`'s hardcoded stars port) alongside the
+  existing `OSC_PORT` (default `7400`). Deliberate choice to keep the
+  two entry points on one shared OSC topology rather than diverging
+  ones, particularly since stars is the highest-message-volume
+  category and the most likely to grow (e.g. a future
+  hundreds-of-stars deployment). Verified end-to-end against two
+  scratch ports: every `/stars/*` address landed exclusively on the
+  stars port, everything else (`/moon/*`, `/weather/*`) on the main
+  port, matching `Main.py`'s split exactly.
+
+Note: this still leaves the address-*naming* divergence from
+`Main.py` in place (`/moon/phase_name` vs `/moon/phase`, `/weather/*`
+vs `/clouds/*`+`/wind/*`, `/stars/count_above_horizon` vs
+`/stars/count`) — not addressed here, see `MAX_INTERFACE.md`'s intro
+note. This fix only closes the port-topology gap, which was the more
+structurally severe of the two (naming differences are at least
+patchable in Max; a single-port sender can't reach a
+`udpreceive 7401` object at all).
+
+---
+
 ## 2026-08-08 (10) — new: `MAX_INTERFACE.md`, and two README corrections
 
 Follow-up from checking what a Max/MSP-side collaborator would

@@ -6,18 +6,24 @@ it means and its range/type, and — checked directly against the patch
 file, not assumed — whether `Max Patches/Stargazer.maxpat` currently
 routes it or not.
 
-**Scope: `Main.py` specifically.** It's the confirmed "the one to
-actually run" entry point (see `README.md`). **`stargazer.py` is *not*
-a drop-in alternative for this purpose**, despite `README.md` currently
-suggesting either works (`Open Stargazer.maxpat ... start Main.py (or
-stargazer.py)`) — it sends several of the same concepts under
-genuinely different addresses (`/moon/phase_name` not `/moon/phase`,
-`/weather/cloud_opacity_perceptual` not `/clouds/density_perceptual`,
-`/stars/count_above_horizon` not `/stars/count`, plus an entirely
-separate `/weather/*` namespace where `Main.py` uses `/clouds/*` +
-`/wind/*`). Feeding the patch from `stargazer.py` instead of `Main.py`
-would silently starve most of these routes. Worth fixing that
-`README.md` line separately — flagging here, not fixed in this doc.
+**Scope: `Main.py` specifically.** Confirmed the only thing actually
+feeding `Stargazer.maxpat` — the patch has zero literal reference to
+`stargazer.py` anywhere in it; the shared "Stargazer" name is
+coincidental. `stargazer.py` is a separate one-shot tool (intended for
+a future cron/website snapshot use, per `v1_redesign.md`) with its own
+diverging address scheme (`/moon/phase_name` not `/moon/phase`,
+`/weather/*` not `/clouds/*`+`/wind/*`, etc.) — confirmed **not** worth
+reconciling with this doc's addresses, since it was never meant to
+feed Max in the first place. Not covered further here.
+
+**Startup-reliability note:** `Main.py` resends its full update at
+`t=0s/5s/15s` on launch (`CHANGELOG.md`'s `(9)` entry), not just once
+— fixed because a Python listener could otherwise miss the one-shot
+burst if it started a few seconds late. That fix is sender-side and
+protocol-agnostic, so it applies equally whether Max or
+`listen/osc_to_sound.py` is on the receiving end — no Max-side action
+needed, just worth knowing you no longer have to race to open the
+patch before starting `Main.py`.
 
 See [SCIENCE.md](SCIENCE.md) for what each computed value actually
 means, [CHANGELOG.md](CHANGELOG.md) for when each address was added,
