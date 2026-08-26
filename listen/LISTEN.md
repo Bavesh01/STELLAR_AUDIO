@@ -60,6 +60,31 @@ by the fixed darkness value (dense/frequent near pristine, sparse/rare
 near light-polluted — a heavily light-polluted default location like
 Boston will sound noticeably sparse). Ctrl+C either one to stop.
 
+**Teaching/demo aid — hear any Bortle class on demand.** While
+`demo_sender.py` is running in an interactive terminal, press `1`–`9`
+to instantly hear that Bortle class instead of the real `--lat`/`--lon`
+reading — useful for live-demoing "here's Bortle 9, here's Bortle 1"
+back to back without restarting anything. Press `0` to release the
+override and go back to the real reading. `1` lands on darkness exactly
+`1.0`, identical to `osc_to_sound.py`'s `d` override below.
+
+The 9 classes are spaced for **evenly perceived audible steps** —
+`demo_sender.py`'s `BORTLE_DARKNESS` table, not
+`sky_model.darkness_for_bortle()` (that one's the scientifically
+literal inverse, still there for other uses, just not this control).
+This took two attempts to get right: evenly spacing darkness sounds
+badly uneven once it passes through the exponential density curve
+(Bortle 9-4 barely move, then it explodes toward 1); evenly spacing
+*density* still wasn't enough, because density's relationship to
+actual audible grain activity is *itself* sharply nonlinear (~28x
+range, mostly concentrated in the top 15% of density). The current
+table targets evenly log-spaced grain count instead, measured via
+Monte Carlo against the real spawn logic — consecutive Bortle steps
+now sit at a consistent ~1.5x grain-activity ratio. See `CHANGELOG.md`
+for the full measurement trail and why the darkness values themselves
+end up heavily compressed near `1.0` for most classes (expected, not a
+bug — that's the real shape of the underlying nonlinearity).
+
 While `osc_to_sound.py` is running in an actual interactive terminal (not
 piped/redirected), press a key to toggle:
 

@@ -2,10 +2,13 @@ import os
 import requests
 import base64
 import math
+import threading
 import time
 from datetime import datetime
 from dotenv import load_dotenv
 from pythonosc import udp_client
+from pythonosc.dispatcher import Dispatcher
+from pythonosc.osc_server import ThreadingOSCUDPServer
 
 import sky_model as sm
 
@@ -69,8 +72,16 @@ SKYFIELD_TS    = sm.timescale()
 
 # Populated by run_moon() each cycle, read by run_stars() so the two
 # don't each make their own separate AstronomyAPI call for the same
-# moon data.
+# moon data. Now also read by handle_refresh_request() (see below) from
+# a different thread, hence the lock — DARKNESS doesn't need one, it's
+# set once above and never mutated again.
 MOON_STATE = {"illumination": 0.0, "above_horizon": False}
+MOON_STATE_LOCK = threading.Lock()
+# Set True once the first real run_moon()/run_stars()/etc. cycle has
+# actually completed — guards against a refresh request (or the old
+# FAST_RESEND_INTERVAL timer this replaced) sending MOON_STATE's
+# startup placeholder (0.0/False) as if it were real data.
+HAS_REAL_DATA = False
 
 # ============================================================
 #  1. MOON → port 7400
@@ -111,8 +122,9 @@ def run_moon():
         osc.send_message("/moon/azimuth",       azimuth)
         osc.send_message("/moon/above_horizon", above_horizon)
 
-        MOON_STATE["illumination"]  = illumination
-        MOON_STATE["above_horizon"] = bool(above_horizon)
+        with MOON_STATE_LOCK:
+            MOON_STATE["illumination"]  = illumination
+            MOON_STATE["above_horizon"] = bool(above_horizon)
 
         print(f"[MOON]   Phase: {phase_name} (waxing={bool(phase['waxing'])}) | "
               f"Illumination: {illumination*100:.1f}% | Alt: {altitude}°")
@@ -131,10 +143,13 @@ def run_moon():
 # ============================================================
 def run_stars():
     try:
+        with MOON_STATE_LOCK:
+            moon_illumination_snapshot = MOON_STATE["illumination"]
+            moon_above_horizon_snapshot = MOON_STATE["above_horizon"]
         mag_limit = sm.limiting_magnitude(
             DARKNESS,
-            moon_illumination=MOON_STATE["illumination"],
-            moon_above_horizon=MOON_STATE["above_horizon"],
+            moon_illumination=moon_illumination_snapshot,
+            moon_above_horizon=moon_above_horizon_snapshot,
         )
         result = sm.visible_stars(LATITUDE, LONGITUDE, SKYFIELD_TS.now(), mag_limit)
 
@@ -142,7 +157,7 @@ def run_stars():
         osc_stars.send_message("/stars/count",             result["count"])
         osc_stars.send_message("/stars/mag_limit",         mag_limit)
         osc_stars.send_message("/stars/darkness",          DARKNESS)
-        osc_stars.send_message("/stars/moon_interference", MOON_STATE["illumination"])
+        osc_stars.send_message("/stars/moon_interference", moon_illumination_snapshot)
 
         for i, star in enumerate(result["stars"]):
             base = f"/stars/star{i}"
@@ -358,13 +373,68 @@ FAST_INTERVAL = 1     # 1 second
 # adding any actual delivery-guarantee machinery.
 STARTUP_RESEND_OFFSETS = [0, 5, 15]  # seconds after launch
 
+# STARTUP_RESEND_OFFSETS only covers Main.py's OWN first 15 seconds —
+# it doesn't help a listener that starts independently later, e.g.
+# restarting listen/osc_to_sound.py to pick up a code change 10 minutes
+# into a long-running Main.py session, which is the more common case
+# once actively iterating rather than just at cold start. Found via
+# exactly that: darkness stuck at osc_to_sound.py's placeholder for
+# several minutes because the listener restarted well after Main.py's
+# startup window had already passed.
+#
+# First fix tried: a blind FAST_RESEND_INTERVAL timer resending cached
+# darkness/moon state every 10s regardless of whether anyone was
+# listening. Worked, but reconsidered — it's not the pattern this
+# should grow into. A future web-service deployment would want
+# "client connects → immediately gets current state" (the standard
+# shape for a WebSocket/HTTP backend), not "server blindly broadcasts
+# on a timer forever" — and UDP being one-way here meant that blind
+# broadcast was the *only* option for a receiver-only fix in the first
+# place; there's no way to solve "listener has no data yet" without
+# the sender doing something, so better to have it do the thing that
+# actually generalizes. Replaced with a real (if minimal) request/
+# response: Main.py now also *listens*, on its own small control port,
+# for a "someone just started, please refresh" ping, and replies
+# immediately — instant instead of up to 10s, and event-driven instead
+# of a timer that runs whether or not it's needed.
+CONTROL_PORT = 7402  # listen/osc_to_sound.py pings /request/refresh here on startup
+
+
+def send_cached_refresh():
+    """Resend whatever's already cheaply known in memory — no new API
+    calls. Called on a refresh ping, and (implicitly, via the normal
+    full-update path) at the end of every real cycle anyway."""
+    osc_stars.send_message("/stars/darkness", DARKNESS)
+    if HAS_REAL_DATA:
+        with MOON_STATE_LOCK:
+            illum = MOON_STATE["illumination"]
+            above = MOON_STATE["above_horizon"]
+        osc.send_message("/moon/illumination", illum)
+        osc.send_message("/moon/above_horizon", int(above))
+
+
+def handle_refresh_request(address, *args):
+    print(f"[REFRESH] Ping received on :{CONTROL_PORT} — resending cached darkness/moon state.")
+    send_cached_refresh()
+
+
+def start_control_server():
+    dispatcher = Dispatcher()
+    dispatcher.map("/request/refresh", handle_refresh_request)
+    server = ThreadingOSCUDPServer(("0.0.0.0", CONTROL_PORT), dispatcher)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    return server
+
+
 print("=" * 55)
 print("  STARGAZER — Starting up...")
 print(f"  Location:       {CITY} ({LATITUDE}, {LONGITUDE})")
-print("  Time updates:   every 1 second  → port 7400")
-print("  Stars:          every 5 minutes → port 7401")
-print("  All other data: every 5 minutes → port 7400")
+print("  Time updates:        every 1 second   → port 7400")
+print(f"  Refresh-on-request:  cached darkness/moon, instant → listening on :{CONTROL_PORT}")
+print("  Full update (APIs):  every 5 minutes  → ports 7400/7401")
 print("=" * 55)
+
+start_control_server()
 
 start_ts = time.time()
 last_slow_update = None
@@ -394,6 +464,7 @@ while True:
         run_wind()
         run_sky()
         last_slow_update = now_ts
+        HAS_REAL_DATA = True
         if startup_resends_done < len(STARTUP_RESEND_OFFSETS):
             startup_resends_done += 1
         print()

@@ -25,6 +25,11 @@ so no network call or API key is introduced. The cloud gamma curve is
 still hardcoded to sky_model.perceived_cloud_cover()'s 0.55 rather than
 imported, for the same "no live network dependency" reason.
 
+While running in an interactive terminal, press 1-9 to instantly hear
+that Bortle class instead of the real computed value (teaching/demo
+aid — see TODO.md's "Bortle scale demo" item); press 0 to release the
+override and go back to the real --lat/--lon reading.
+
 Usage:
     python listen/demo_sender.py
     python listen/demo_sender.py --lat 40.7128 --lon -74.0060
@@ -33,7 +38,9 @@ Usage:
 import argparse
 import math
 import os
+import select
 import sys
+import threading
 import time
 
 from pythonosc import udp_client
@@ -55,6 +62,55 @@ CLOUD_PERCEPTUAL_GAMMA = 0.55
 
 MOON_CYCLE_SECONDS = 2 * math.pi * 20.0  # matches the illumination sine below
 
+# Bortle-input teaching control (1-9 keyboard, below) — a hardcoded
+# lookup table, not a formula. First attempt spaced darkness evenly
+# (sky_model.darkness_for_bortle()); user feedback: "the jump between
+# 2 and 1 is too drastic... 2 feels like a 6... builds too slowly and
+# explodes on 1." Measured why: darkness passes through
+# osc_to_sound.py's exponential density curve (K=4.5), which alone
+# already compresses Bortle 9..4 into barely-distinguishable density.
+# Second attempt evened out *density* instead — measurably better, but
+# a THIRD nonlinearity remained: density itself passes through the
+# twinkle generator's cooldown/trigger_prob/max_grains interaction
+# before it's actually audible as grain activity, and that relationship
+# is itself sharply convex (avg grains alive spans ~0.18 at density=0
+# to ~5.0 at density=1, a ~28x range concentrated mostly in the top
+# 15% of density) — evenly-spaced density still produced an uneven,
+# top-heavy audible ladder. This table instead targets evenly
+# LOG-spaced average grain count (same "equal ratios, not equal
+# differences" principle DARKNESS_CURVE_K itself was built on) —
+# measured via Monte Carlo against the real spawn logic, then inverted
+# back through the density curve to a darkness value. Consecutive
+# steps now sit at a consistent ~1.5x grain-count ratio (verified:
+# 1.41-1.66x across all 8 steps, see CHANGELOG.md), not the wildly
+# uneven ratios before. Bortle 1/9 pinned to exactly 1.0/0.0 (boundary
+# conditions, not interpolated) — 1.0 still matches osc_to_sound.py's
+# 'd' override.
+#
+# Depends on osc_to_sound.py's current DARKNESS_CURVE_K=4.5,
+# MIN_GRAINS=2, MAX_GRAINS=10, and the cooldown/trigger_prob formulas
+# in AudioEngine.render_block() — if any of those change, this table
+# goes stale and would need remeasuring, not just re-deriving from a
+# formula. No good way around that without duplicating the whole
+# twinkle-generator's spawn logic here just to regenerate it live,
+# which seemed like worse duplication than a table with this comment.
+BORTLE_DARKNESS = {
+    9: 0.0000,
+    8: 0.7586,
+    7: 0.8749,
+    6: 0.9286,
+    5: 0.9596,
+    4: 0.9760,
+    3: 0.9877,
+    2: 0.9951,
+    1: 1.0000,
+}
+
+
+def darkness_for_even_bortle_steps(bortle):
+    b = max(1, min(9, round(bortle)))
+    return BORTLE_DARKNESS[b]
+
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--lat", type=float, default=DEMO_LATITUDE)
 parser.add_argument("--lon", type=float, default=DEMO_LONGITUDE)
@@ -62,15 +118,69 @@ args = parser.parse_args()
 
 # Computed once, held fixed for the whole run — mirrors how Main.py
 # treats darkness (location-derived, not something that should drift
-# mid-session).
-DARKNESS = sm.estimate_darkness(args.lat, args.lon)
+# mid-session). REAL_DARKNESS never changes after this; CURRENT_DARKNESS
+# is what actually gets sent each tick, and is what the Bortle-input
+# keyboard control below reassigns.
+REAL_DARKNESS = sm.estimate_darkness(args.lat, args.lon)
+CURRENT_DARKNESS = REAL_DARKNESS
+BORTLE_OVERRIDE = None  # set to 1..9 by the keyboard control, or None for the real value
 
 moon_client = udp_client.SimpleUDPClient("127.0.0.1", MOON_PORT)
 star_client = udp_client.SimpleUDPClient("127.0.0.1", STAR_PORT)
 
 print(f"[demo] Sending fake data -> 127.0.0.1:{MOON_PORT} and :{STAR_PORT}. Ctrl+C to stop.")
-print(f"[demo] Darkness fixed at {DARKNESS} (Bortle ~{sm.bortle_class(DARKNESS)}) "
+print(f"[demo] Darkness fixed at {REAL_DARKNESS} (Bortle ~{sm.bortle_class(REAL_DARKNESS)}) "
       f"for ({args.lat}, {args.lon}) — moon/clouds still oscillate, stars do not.")
+
+
+# ============================================================
+#  Bortle-input teaching control — press 1-9 to hear that class
+#  directly, 0 to release back to the real --lat/--lon reading.
+#  Same cbreak-mode approach as osc_to_sound.py's keyboard_listener();
+#  silently disables itself if stdin isn't an interactive terminal.
+# ============================================================
+def bortle_keyboard_listener():
+    try:
+        import termios
+        import tty
+    except ImportError:
+        print("[bortle] Not available on this platform (needs a POSIX tty). Skipping.")
+        return
+
+    if not sys.stdin.isatty():
+        print("[bortle] stdin isn't an interactive terminal — Bortle-input control disabled.")
+        return
+
+    print("[bortle] Press 1-9 to hear that Bortle class directly, 0 to release "
+          f"back to the real reading (currently Bortle {sm.bortle_class(REAL_DARKNESS)}).")
+    fd = sys.stdin.fileno()
+    old_settings = termios.tcgetattr(fd)
+    try:
+        tty.setcbreak(fd)
+        while True:
+            ready, _, _ = select.select([sys.stdin], [], [], 0.2)
+            if not ready:
+                continue
+            ch = sys.stdin.read(1)
+            global CURRENT_DARKNESS, BORTLE_OVERRIDE
+            if ch in "123456789":
+                bortle = int(ch)
+                BORTLE_OVERRIDE = bortle
+                CURRENT_DARKNESS = darkness_for_even_bortle_steps(bortle)
+                print(f"[bortle] Forced Bortle {bortle} -> darkness={CURRENT_DARKNESS:.4f}"
+                      + ("  (same as osc_to_sound.py's 'd' override)" if bortle == 1 else ""))
+            elif ch == "0":
+                BORTLE_OVERRIDE = None
+                CURRENT_DARKNESS = REAL_DARKNESS
+                print(f"[bortle] Released — back to the real reading: "
+                      f"Bortle {sm.bortle_class(REAL_DARKNESS)}, darkness={REAL_DARKNESS:.4f}")
+    except Exception as e:
+        print(f"[bortle] Stopped ({e}).")
+    finally:
+        termios.tcsetattr(fd, termios.TCSADRAIN, old_settings)
+
+
+threading.Thread(target=bortle_keyboard_listener, daemon=True).start()
 
 t0 = time.time()
 try:
@@ -103,11 +213,14 @@ try:
 
         # Stellar density: the one number driving osc_to_sound.py's
         # twinkle generator (both trigger rate and how many blips can
-        # sound at once). Fixed for the whole run — see DARKNESS above
-        # — rather than oscillating, so it reflects one real location
-        # instead of standing in for "many different locations over
-        # time."
-        star_client.send_message("/stars/darkness", DARKNESS)
+        # sound at once). Fixed at the real computed value by default
+        # — see REAL_DARKNESS above — rather than oscillating, so it
+        # reflects one real location instead of standing in for "many
+        # different locations over time." CURRENT_DARKNESS instead of
+        # REAL_DARKNESS specifically here, since the Bortle-input
+        # keyboard control (1-9) reassigns it for live teaching/demo
+        # use without needing a restart.
+        star_client.send_message("/stars/darkness", CURRENT_DARKNESS)
 
         time.sleep(0.1)  # 10Hz — fast enough to hear motion, gentle on the network
 except KeyboardInterrupt:

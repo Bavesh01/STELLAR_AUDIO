@@ -39,6 +39,7 @@ this already — this doc is specifically about the gap on the Max side).
 |---|---|
 | `7400` | moon, clouds, wind, time, sky color |
 | `7401` | stars (kept separate — highest message volume, one block per visible star) |
+| `7402` | *not data* — `Main.py` listens here for `/request/refresh`, replying instantly with its cached darkness/moon state instead of making a listener wait out its normal 5-minute cycle. Built for `listen/osc_to_sound.py`'s benefit (pings it automatically on startup, see `CHANGELOG.md`'s 2026-08-20 entry); Max could send the same ping itself, from a `udpsend` object, if useful for testing — not required for normal operation. |
 
 Both are `udpreceive` objects already present in `Stargazer.maxpat` —
 the port-level plumbing isn't the gap, specific address routing is.

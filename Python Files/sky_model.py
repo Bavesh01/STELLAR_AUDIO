@@ -91,6 +91,28 @@ def bortle_class(darkness):
     return max(1, min(9, round(9 - darkness * 8)))
 
 
+def darkness_for_bortle(bortle):
+    """Exact inverse of bortle_class(): the darkness value a real
+    location would need to score to be labeled this Bortle class (1..9)
+    — evenly spaced in *darkness*, 0.125 per class. Round-trips exactly:
+    bortle_class(darkness_for_bortle(b)) == b for every class boundary.
+
+    Note: `listen/demo_sender.py`'s Bortle-input keyboard control does
+    NOT use this — evenly spaced darkness produces very unevenly
+    spaced *audible* density once it passes through
+    osc_to_sound.py's exponential density curve (almost the entire
+    Bortle 9..4 range is barely distinguishable, then it explodes
+    between 3..1). That script has its own
+    darkness_for_even_bortle_steps(), tuned for evenly perceived
+    steps instead — see its docstring and CHANGELOG.md. This function
+    is the scientifically literal one; that one is the teaching-ladder
+    one. Bortle 1 -> 1.0 and Bortle 9 -> 0.0 either way, only classes
+    2-8 actually differ between the two.
+    """
+    b = max(1, min(9, round(bortle)))
+    return (9 - b) / 8.0
+
+
 # ============================================================
 #  2. Limiting magnitude — how faint a star the naked eye still catches
 # ============================================================

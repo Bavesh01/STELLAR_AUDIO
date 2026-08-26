@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 from typing import List
 
 import numpy as np
+from pythonosc import udp_client
 from pythonosc.dispatcher import Dispatcher
 from pythonosc.osc_server import ThreadingOSCUDPServer
 
@@ -88,6 +89,65 @@ DARKNESS_CURVE_K = 4.5  # ln(47) ≈ 3.85, rounded up a bit for headroom
 def _density_curve(darkness: float) -> float:
     """0..1 in, 0..1 out, convex — see DARKNESS_CURVE_K above."""
     return (math.exp(DARKNESS_CURVE_K * darkness) - 1.0) / (math.exp(DARKNESS_CURVE_K) - 1.0)
+
+
+# ============================================================
+#  Star pitch — consonance earned by density, not applied uniformly
+# ============================================================
+# See PSYCHOACOUSTICS.md for the full design rationale. Short version:
+# random overlapping frequencies only risk audible dissonance where
+# grains actually overlap — which, by construction above, only happens
+# as density rises (a light-polluted sky's blips are ~2.5s apart, too
+# sparse to ever clash regardless of pitch). So rather than quantizing
+# every grain to a scale unconditionally, quantization *strength* itself
+# scales with density: fully free/continuous on a sparse night (nothing
+# there to clash with anyway, and nothing artificially prettied), fully
+# snapped to a consonant scale on a dense one (where it's actually
+# audible, and where the payoff — real harmonic richness — is earned by
+# genuinely rare, good conditions rather than applied as a constant coat
+# of paint). Each grain still independently rolls a random pitch either
+# way; only how far it's allowed to stray from the scale changes.
+STAR_SCALE_ROOT_HZ = 350.0
+STAR_SCALE_MAX_HZ = 900.0
+# Major pentatonic degrees (root, +2, +4, +7, +9 semitones) — the major
+# scale with its two dissonance-prone degrees (4th, 7th) removed, so
+# *any* two notes drawn from it combine consonantly. See
+# PSYCHOACOUSTICS.md for why this specific scale.
+STAR_SCALE_SEMITONE_STEPS = [0, 2, 4, 7, 9]
+
+
+def _build_pentatonic_scale(root_hz: float, max_hz: float) -> list:
+    scale = []
+    octave = 0
+    while True:
+        added = False
+        for step in STAR_SCALE_SEMITONE_STEPS:
+            freq = root_hz * (2.0 ** ((step + 12 * octave) / 12.0))
+            if freq > max_hz:
+                continue
+            scale.append(freq)
+            added = True
+        if not added:
+            break
+        octave += 1
+    return scale
+
+
+STAR_PENTATONIC_SCALE = _build_pentatonic_scale(STAR_SCALE_ROOT_HZ, STAR_SCALE_MAX_HZ)
+_STAR_SCALE_LOG2 = [math.log2(f) for f in STAR_PENTATONIC_SCALE]
+
+
+def _quantize_toward_scale(freq_hz: float, strength: float) -> float:
+    """Pull freq_hz toward its nearest note in STAR_PENTATONIC_SCALE, in
+    log-frequency (perceptual pitch, not raw Hz) space, by `strength`
+    (0 = unchanged/fully random, 1 = exactly on the nearest scale note).
+    """
+    if strength <= 0.0:
+        return freq_hz
+    log_f = math.log2(freq_hz)
+    nearest_log = min(_STAR_SCALE_LOG2, key=lambda lf: abs(lf - log_f))
+    blended_log = log_f + (nearest_log - log_f) * strength
+    return 2.0 ** blended_log
 
 
 # ============================================================
@@ -201,6 +261,41 @@ def build_dispatcher() -> Dispatcher:
     d.map("/stars/*", handle_stars)
     d.set_default_handler(lambda addr, *a: None)  # ignore anything unmapped
     return d
+
+
+# Main.py listens here for a "someone just started, please refresh"
+# ping (see Main.py's CONTROL_PORT/handle_refresh_request) and replies
+# immediately with its cached darkness/moon state — instant, instead
+# of waiting up to Main.py's normal 5-minute cycle for a listener that
+# started independently after Main.py was already running (the common
+# case once actively iterating, e.g. restarting this script to hear a
+# code change). Not needed against demo_sender.py — it sends
+# continuously anyway, there's nothing to "miss".
+MAIN_CONTROL_PORT = 7402
+# A few retries, not one — covers the (rarer, but real) case of this
+# script and Main.py cold-starting at roughly the same moment, where
+# Main.py's own control server might not be bound yet for the first
+# instant or two (it does a real network location lookup before
+# getting there). Pure fire-and-forget: if Main.py isn't running at
+# all, these just go nowhere, silently, no worse than before this
+# existed — the ⚠ STALE indicator (see status_watcher) still covers
+# that case on its own.
+REFRESH_REQUEST_RETRY_DELAYS = [0.0, 2.0, 5.0]  # seconds after this script starts
+
+
+def request_refresh():
+    client = udp_client.SimpleUDPClient("127.0.0.1", MAIN_CONTROL_PORT)
+
+    def _send_after(delay):
+        if delay > 0:
+            time.sleep(delay)
+        try:
+            client.send_message("/request/refresh", 1)
+        except OSError:
+            pass  # nothing listening yet/at all — fine, fire-and-forget
+
+    for delay in REFRESH_REQUEST_RETRY_DELAYS:
+        threading.Thread(target=_send_after, args=(delay,), daemon=True).start()
 
 
 def start_server(port: int) -> ThreadingOSCUDPServer:
@@ -431,7 +526,11 @@ class AudioEngine:
             and len(self.grains) < max_grains
         ):
             if np.random.random() < trigger_prob:
-                freq = float(np.random.uniform(350.0, 900.0))
+                freq_raw = float(np.random.uniform(350.0, 900.0))
+                # Quantization strength = density: consonance is earned
+                # by density, not applied unconditionally — see
+                # PSYCHOACOUSTICS.md.
+                freq = _quantize_toward_scale(freq_raw, strength=density)
                 pan = float(np.random.uniform(-1.0, 1.0))
                 self.grains.append(Grain(freq=freq, pan=pan, tau=0.18, life=0.5))
                 self._last_twinkle = self._t
@@ -496,6 +595,7 @@ def main():
     start_server(args.star_port)
     threading.Thread(target=keyboard_listener, daemon=True).start()
     threading.Thread(target=status_watcher, daemon=True).start()
+    request_refresh()  # ask Main.py (if it's running) for an immediate resend
 
     proc = subprocess.Popen(player_cmd, stdin=subprocess.PIPE)
     engine = AudioEngine()

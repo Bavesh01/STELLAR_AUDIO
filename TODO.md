@@ -46,6 +46,30 @@
    anything different, in either `listen/osc_to_sound.py` or the Max
    patch — that sound-design step is still open.
 
+   **Next up (planned, not started).** Current moon voice is a single
+   static sine + quiet octave — reads as a test tone, not a presence.
+   Two-layer plan discussed:
+   - **Timbre/space:** gentle detuning across 2-3 voices (chorus —
+     the standard "tone" → "alive" trick), slow amplitude/pitch LFO
+     ("breathing," ~5-15s), actual stereo width (currently dead mono),
+     reconsider the 140-280Hz register (warm/low, not silvery) — maybe
+     a quiet higher shimmer layer beyond just the octave.
+   - **Character earned by data**, closing the gap above: waxing vs.
+     waning should shape trajectory (brightening vs. dimming over
+     time), not just be silently ignored — right now 50% illumination
+     sounds identical either way. New moon vs. full moon should differ
+     in more than raw illumination too — new moon near-silent even
+     above horizon (matches reality), full moon gets the richest/
+     widest/most chorused version of the voice.
+   
+   Sequenced after the Bortle-scale demo control (done) and before the
+   larger "specific stars/planets" idea (Production, not scoped yet) —
+   moon was picked as the actual v1 daily-engagement hook: darkness is
+   a one-time reveal for a fixed location, moon phase is what
+   meaningfully changes night to night. Scoped to the Python listener
+   only for now — Max collaborator is away for a while, see
+   `MAX_INTERFACE.md`'s intro.
+
 -- That is enough for v1, as the expectation is for the user to feel a difference and point out data --
 
 ## Application features
@@ -84,6 +108,15 @@ deferred" section)*
 - **Scanning feature:** Is it worth having a mode to scan patches of the sky and traverse through it alongside an ambient view? In case to hear motifs of certain constellations, planets, or even locate the milky way.
 
 - **Bortle scale demo:** Can we have a slider or a toggle that shows audio quality for different Bortle classes? It can be part of
+
+  ✅ **Done**, via keyboard control rather than a UI slider (matches
+  `osc_to_sound.py`'s existing toggle-key pattern): press `1`–`9` in
+  `demo_sender.py` to instantly hear that Bortle class, `0` to release
+  back to the real `--lat`/`--lon` reading. Took two follow-up fixes
+  to get right — a hardcoded `BORTLE_DARKNESS` table, tuned so classes
+  land as evenly *perceived* audible steps rather than evenly spaced
+  darkness or density (both of which sounded uneven in practice). See
+  `listen/LISTEN.md` and `CHANGELOG.md` for the full story.
 
 - **Deployment:** Can it be deployed without using MAX/MSP? Not sure yet, but could be a website if possible.
 

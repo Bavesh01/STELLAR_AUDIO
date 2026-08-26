@@ -1,5 +1,322 @@
 # CHANGELOG
 
+## 2026-08-20 (4) — fix, take two: `(3)` wasn't enough — a third nonlinearity in the twinkle generator itself
+
+Feedback right after `(3)` shipped, specific enough to act on directly:
+"5 feels like a 7, 4 feels like a 6, 3 feels like a little over 5, and
+2 feels like between 4 and 5. There is still such an explosion between
+0.97 and 1." `(3)` evened out *density* — turns out that wasn't the
+last nonlinearity. `density` still has to pass through the twinkle
+generator's `cooldown`/`trigger_prob`/`max_grains` interaction before
+it's actually audible, and *that* relationship is itself sharply
+convex:
+
+| density | avg grains alive (measured, real engine) |
+|---|---|
+| 0.00 | 0.171 |
+| 0.50 | 0.351 |
+| 0.85 | 1.015 |
+| 0.90 | 1.447 |
+| 0.95 | 2.251 |
+| 1.00 | 4.969 |
+
+A ~28x range, roughly half of it concentrated in the last 15% of
+density — so `(3)`'s evenly-spaced density still produced an uneven,
+top-heavy ladder, just shifted from where it was originally.
+
+Cross-checked the user's specific reports against `(3)`'s actual
+values before building the fix, not just after: `(3)`'s Bortle 5
+(`density=0.5`, `0.351` avg grains) sits almost exactly where this
+fix's own Bortle-7 target (`0.405`) lands — "5 feels like a 7" was
+numerically accurate, not just a vibe.
+
+### Changed — `listen/demo_sender.py`
+
+- **`darkness_for_even_bortle_steps()` replaced with a hardcoded
+  `BORTLE_DARKNESS` lookup table**, not a formula — no closed form
+  exists for this inversion since the twinkle generator's grain
+  activity is a stochastic simulation, not an algebraic function.
+  Derived by: Monte Carlo measuring avg-grains-alive across 101
+  density samples (3 seeds each, 25s simulated per sample) against the
+  *real* spawn logic, building a monotonic table, targeting evenly
+  **log-spaced** grain count (9 steps, same "equal ratios not equal
+  differences" principle `DARKNESS_CURVE_K` itself was built on) via
+  numeric inversion of that table, then converting each target density
+  back to darkness through the existing (analytic) density-curve
+  inverse. Bortle `1`/`9` pinned to exactly `1.0`/`0.0` rather than
+  interpolated — those are well-defined boundary conditions, and the
+  measured table has a genuine flat/ambiguous region right at the
+  bottom (density `0.00-0.03` are statistically indistinguishable at
+  this sample size) that produced a wrong non-zero result for Bortle 9
+  before pinning it explicitly.
+  ```
+  9: 0.0000   6: 0.9286   3: 0.9877
+  8: 0.7586   5: 0.9596   2: 0.9951
+  7: 0.8749   4: 0.9760   1: 1.0000
+  ```
+- Table depends on `osc_to_sound.py`'s current `DARKNESS_CURVE_K=4.5`,
+  `MIN_GRAINS`/`MAX_GRAINS`, and cooldown/trigger_prob formulas — will
+  go stale if any of those change, documented explicitly in the code
+  comment rather than left as an implicit trap. No clean way around
+  that without duplicating the entire spawn-simulation logic into
+  `demo_sender.py` just to regenerate it live, which seemed like worse
+  duplication than a table with this comment.
+
+### Verified
+
+- Round-tripped the new table through the **real** `AudioEngine`
+  (not the simplified grain-tracking simulation used to build the
+  table) — consecutive Bortle steps land at a consistent **~1.5x**
+  grain-activity ratio (`1.41x`-`1.66x` across all 8 steps), replacing
+  the old pattern of ~flat-then-2.2x-at-the-end.
+- Live `pty`-based real-keypress test through all 9 keys (`9` down to
+  `1`) — every value matches the table exactly.
+
+---
+
+## 2026-08-20 (3) — fix: Bortle steps were unevenly perceived — evenly spaced darkness, unevenly spaced audible density
+
+Feedback right after `(2)` shipped: "the jump between 2 and 1 is too
+drastic... 2 feels like a 6 to me... it builds too slowly and explodes
+on 1." Measured before touching anything: `darkness_for_bortle()`
+spaces darkness evenly (`0.125`/class), but that darkness passes
+through `osc_to_sound.py`'s exponential `_density_curve` (`K=4.5`,
+tuned earlier for the real ~47x light-polluted/pristine star-count
+contrast) before it's heard. Equal darkness steps produce wildly
+unequal density steps under that curve:
+
+| Bortle | darkness (old) | density heard (old) |
+|---|---|---|
+| 9→4 | `0.000 → 0.625` | `0.000 → 0.176` (barely moves) |
+| 3→2→1 | `0.75 → 0.875 → 1.0` | `0.317 → 0.565 → 1.000` (explodes) |
+
+Bortle 2's `0.565` is a genuinely moderate density, not a
+near-pristine one — exactly matching "2 feels like a 6."
+
+### Added — `listen/demo_sender.py`
+
+- **`darkness_for_even_bortle_steps()`** — inverts the density curve
+  directly (duplicates `osc_to_sound.py`'s `DARKNESS_CURVE_K=4.5` as
+  `BORTLE_DENSITY_CURVE_K`, same reasoning as the existing
+  `CLOUD_PERCEPTUAL_GAMMA` duplication — these two scripts don't
+  import from each other) so all 9 Bortle keys land on *evenly spaced
+  audible density* (`0, 0.125, 0.25, ..., 1.0`) instead of evenly
+  spaced darkness. Replaces `sky_model.darkness_for_bortle()` as what
+  the keyboard control actually calls. Bortle 1 still lands on exactly
+  `1.0` (same as `osc_to_sound.py`'s `d` override) either way — only
+  classes 2-8 actually differ from the old mapping.
+- Verified against the **real** `osc_to_sound._density_curve()`
+  function (imported directly, not a re-derived copy) — confirms all
+  9 classes now land on exactly `0.0, 0.125, 0.25, 0.375, 0.5, 0.625,
+  0.75, 0.875, 1.0` density. Re-verified live with the same `pty`-based
+  real-keypress test as `(2)`: `9 → 0.0`, `6 → 0.7861`, `2 → 0.9707`,
+  `1 → 1.0` — matches the derived table exactly.
+
+### Changed — `Python Files/sky_model.py`
+
+- **`darkness_for_bortle()`'s docstring corrected** — it no longer
+  describes what `demo_sender.py`'s control actually uses (that
+  changed above); clarified as the scientifically literal inverse of
+  `bortle_class()`, kept for other uses, with a pointer to the new
+  function for the perceptually-corrected one. The function itself is
+  unchanged — still a correct, exact inverse, just not what this one
+  control calls anymore.
+
+---
+
+## 2026-08-20 (2) — Bortle-input teaching control in `demo_sender.py`
+
+Closes `TODO.md`'s long-open "Bortle scale demo" Production item, and
+directly unblocks an upcoming beta-user demo — introducing the Bortle
+scale live (press 9, then press 1, hear the difference immediately)
+beats narrating it, and is far better than restarting `demo_sender.py`
+with a different `--lat`/`--lon` mid-conversation. Collaborator (Max
+side) is away for a while, so this and near-term work stays scoped to
+the Python side entirely — `MAX_INTERFACE.md`'s action items are
+shelved, not abandoned, and don't need any changes for this.
+
+### Added — `Python Files/sky_model.py`
+
+- **`darkness_for_bortle(bortle)`** — exact inverse of `bortle_class()`,
+  not an approximation: `(9 - bortle) / 8`. Round-trips cleanly for all
+  9 classes (verified: `bortle_class(darkness_for_bortle(b)) == b` for
+  `b` in `1..9`). `darkness_for_bortle(1) == 1.0` exactly — same value
+  `osc_to_sound.py`'s `d` key already forces.
+
+### Added — `listen/demo_sender.py`
+
+- **Press `1`–`9`** (interactive terminal only, same cbreak-mode
+  approach as `osc_to_sound.py`'s toggle keys) to instantly hear that
+  Bortle class instead of the real `--lat`/`--lon` reading — **`0`**
+  releases the override, back to the real value. New
+  `CURRENT_DARKNESS` (what's actually sent each tick, mutable) split
+  from `REAL_DARKNESS` (the real computed value, never changes) so the
+  override doesn't destroy the ability to go back.
+- Verified with a real pseudo-terminal (`pty`), not just reasoned
+  about — actually simulated keypresses and read the resulting
+  `/stars/darkness` OSC traffic: baseline `0.0209` (real Boston) → `9`
+  → `0.0` → `1` → `1.0` → `0` → back to `0.0209`. Confirmed exactly,
+  including the `d`-equivalence note printing correctly on `1`.
+
+---
+
+## 2026-08-20 (1) — replaced the (2) timer with a real request/response — `Main.py` now listens too
+
+Follow-up from a design question after `(2)` shipped: does a blind
+10-second broadcast timer create baggage for a future web-service
+deployment, and couldn't this have been solved receiver-side instead?
+Worth the honest answer: no receiver-only fix is possible at all — UDP
+here is one-way, so a listener fundamentally cannot conjure data
+nobody sent it; any fix has to touch the sender. But *which* sender-side
+fix matters for where this is headed. A blind timer doesn't generalize
+well to "arbitrary web clients connecting/disconnecting"; a real
+request/response does — a browser/backend connecting to a future web
+service would naturally do "connect → request current state" (a
+WebSocket `on-connect` handler, or a `GET /current-state` call), which
+is this shape almost exactly. Agreed to replace rather than layer on
+top.
+
+### Changed — `Python Files/Main.py`
+
+- **`Main.py` listens for the first time ever** — new `CONTROL_PORT =
+  7402`, a `Dispatcher`/`ThreadingOSCUDPServer` (same pattern
+  `listen/osc_to_sound.py` already used receiver-side) mapped to
+  `/request/refresh`. On receiving it, `handle_refresh_request()`
+  immediately calls `send_cached_refresh()` — the same cheap,
+  already-in-memory `DARKNESS`/`MOON_STATE` resend `(2)`'s timer used
+  to do, just event-driven instead of polled.
+- **`FAST_RESEND_INTERVAL`/the 10s timer is gone entirely** — replaced,
+  not kept alongside.
+- **`MOON_STATE` gained a lock** (`MOON_STATE_LOCK`) — now genuinely
+  read from two threads (the main loop, and the new control-server
+  thread), unlike before. Matches `listen/osc_to_sound.py`'s existing
+  `STATE.lock` pattern rather than relying on CPython dict-write
+  atomicity to happen to be safe.
+- `last_slow_update is not None`'s guard (against sending `MOON_STATE`'s
+  startup placeholder as if real) renamed to an explicit `HAS_REAL_DATA`
+  flag — same behavior, clearer at the call site now that it's checked
+  from a different function than the one that sets it.
+
+### Changed — `listen/osc_to_sound.py`
+
+- **Sends the other half**: `request_refresh()` pings `Main.py`'s
+  `CONTROL_PORT` on startup — a small burst (`t=0, 2, 5s`) rather than
+  once, to cover the rarer case of both scripts cold-starting at
+  roughly the same moment (`Main.py` does a real network location
+  lookup before its control server binds, so there's a brief real
+  window where it isn't listening yet). Pure fire-and-forget: if
+  `Main.py` isn't running at all, these just go nowhere — the existing
+  `⚠ STALE` indicator still covers that case on its own, unchanged.
+
+### Verified
+
+- Full real end-to-end, not just simulated: started a fresh `Main.py`,
+  let it run 20s past its own startup burst (purely idle-cycling, the
+  exact "listener joins later" scenario), then called
+  `osc_to_sound.py`'s real `request_refresh()` directly against
+  `STATE.stars_darkness`. Before: `0.5` (placeholder). After (within
+  1.5s): `0.1239` — the real value, matching `Main.py`'s own log
+  exactly. `Main.py`'s log confirmed the ping handler fired exactly
+  once, no double-processing.
+- Confirmed no leftover processes or port bindings after each test run.
+
+---
+
+## 2026-08-19 (2) — fix: darkness could still be stuck for up to 5 minutes if the *listener* restarted late — superseded, see `(1)` above
+
+**Superseded the next day** — replaced with a real request/response
+instead of a timer; see `2026-08-20 (1)`. Left below as an accurate
+record of what actually shipped and why, at the time.
+
+Follow-up to `(9)`'s `STARTUP_RESEND_OFFSETS` fix from a few days
+earlier, which only covered `Main.py`'s own first 15 seconds. Caught
+live: `Main.py` running since 23:42, `listen/osc_to_sound.py` restarted
+independently at 23:44 (to pick up the pentatonic change) — well past
+that window — showed the `0.5` placeholder for several minutes until
+`Main.py`'s regular 5-minute cycle happened to land. Confirmed via
+`ps` timestamps and wall-clock math before touching anything, then
+confirmed again live: the user watched it correct itself right around
+the computed `~23:47:15` mark.
+
+This is the more common case in practice than the original cold-start
+scenario `(9)` fixed — restarting just the listener mid-session, to
+test a change, while `Main.py` keeps running, is exactly what
+iterative sound-design work looks like.
+
+### Fixed — `Python Files/Main.py`
+
+- **New `FAST_RESEND_INTERVAL = 10` (seconds).** `DARKNESS` (computed
+  once from location alone, no API call ever) and `MOON_STATE`'s
+  cached `illumination`/`above_horizon` (already in memory from the
+  last real `run_moon()` fetch) are now resent on their own short,
+  independent cycle — no new API calls, just two small UDP sends every
+  10s — regardless of where `Main.py` is in its 5-minute real-data
+  cycle. A late-starting/restarting listener now waits at most ~10s
+  for real darkness, not up to 300s. `MOON_STATE` resend is guarded on
+  `last_slow_update is not None` so its startup placeholder
+  (`0.0`/`False`) never gets sent as if it were real.
+- Verified via the same pure timing-logic simulation approach as
+  `(9)`: fast resends land every 10s continuously
+  (`[10, 20, 30, ...]`), full/slow updates unaffected and still land
+  at `[0, 5, 15, 315, ...]` — no interference between the two
+  schedules.
+- Not yet fixed the same way: `/clouds/density_perceptual` and the
+  rest of the full-update payload (wind, sky color) still only refresh
+  on the 5-minute cycle, since — unlike darkness/moon — nothing
+  currently caches their last-fetched values for a cheap resend. Left
+  alone for now rather than restructuring further without being asked.
+
+---
+
+## 2026-08-19 (1) — star pitch: consonance earned by density, not applied uniformly
+
+Ahead of testing with real (visually impaired) beta users, and
+following up on a real disagreement between the two collaborators —
+one wanting a genuinely beautiful sonic experience, the other wanting
+beauty to be *earned* by actually rare/good conditions rather than
+applied as a constant coat of paint over the data. Resolved as a
+design, not a compromise: see `PSYCHOACOUSTICS.md` §4 for the full
+reasoning.
+
+### Added
+
+- **`PSYCHOACOUSTICS.md`** — new doc. Why pentatonic specifically (the
+  4th/7th removal, why that avoids dissonance), why blending happens
+  in log-frequency space (pitch is perceived logarithmically, not
+  linear Hz), the earned-consonance design rationale above, verified
+  behavior, and an honest "not yet researched" section (pitch-
+  brightness cross-modal correspondence, pitch-range-scales-with-
+  density as a complementary idea) rather than overclaiming authority
+  on psychoacoustics this doc doesn't actually have yet.
+
+### Changed — `listen/osc_to_sound.py`
+
+- **Star grain frequency is no longer uniform-random regardless of
+  conditions.** Each grain still independently rolls a random
+  frequency (350–900Hz), but is now pulled toward the nearest note in
+  a new `STAR_PENTATONIC_SCALE` (8 notes, 350–882Hz, major pentatonic)
+  by `strength = density` — the same exponential curve that already
+  governs how many grains can sound at once. Light-polluted nights:
+  `strength ≈ 0`, pitch stays fully unconstrained (costs nothing
+  audibly, since sparse non-overlapping grains can't clash regardless
+  of pitch). Pristine nights: `strength → 1`, pitch snaps to the scale
+  — exactly where overlapping grains would otherwise risk audible
+  dissonance, and exactly the nights the design intends to sound
+  genuinely rich.
+- New `_quantize_toward_scale()` and `_build_pentatonic_scale()`
+  helpers; new `STAR_PENTATONIC_SCALE`/`STAR_SCALE_ROOT_HZ`/
+  `STAR_SCALE_MAX_HZ`/`STAR_SCALE_SEMITONE_STEPS` constants.
+- Verified: `strength=0.0` leaves 2000 random draws unchanged;
+  `strength=1.0` snaps 100% of them exactly onto the scale while still
+  using all 8 notes (confirms snapping, not collapsing to one pitch);
+  `strength=0.5` lands almost none exactly on a note but roughly halves
+  the average log-frequency distance to the nearest one (confirms
+  proportionate partial pull, not a binary switch). Re-confirmed
+  end-to-end through a real `AudioEngine` loop at both darkness
+  extremes.
+
+---
+
 ## 2026-08-09 (1) — `MAX_INTERFACE.md`: closed the stargazer.py question, noted startup-reliability applies to Max too
 
 Confirmed with the user: no reconciling `stargazer.py`'s address
