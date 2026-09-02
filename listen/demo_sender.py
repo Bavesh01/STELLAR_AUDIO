@@ -12,18 +12,29 @@ behind them):
     7400  /moon/*  /clouds/density_perceptual  /time/*
     7401  /stars/darkness
 
-Moon and clouds are still faked with oscillators, deliberately, so
-there's something to hear moving. Stars/darkness is the exception: it
-is computed once at startup from DEMO_LATITUDE/DEMO_LONGITUDE below via
-sky_model.estimate_darkness() (the same real Walker's-Law model
-Main.py uses) and then held constant for the rest of the run — a real,
-stable, location-tied reading rather than a sine wave standing in for
-one. This is the one import from the rest of the project (previously
-this file had none, matching osc_to_sound.py's "no API keys or network
-access" philosophy); estimate_darkness() only reads the bundled CSV,
-so no network call or API key is introduced. The cloud gamma curve is
-still hardcoded to sky_model.perceived_cloud_cover()'s 0.55 rather than
-imported, for the same "no live network dependency" reason.
+Clouds are faked with an oscillator, deliberately, so there's something
+to hear moving. Moon and stars/darkness are the exceptions:
+
+- Moon steps through a static 4-phase cycle (New -> First Quarter ->
+  Full -> Last Quarter -> repeat, MOON_PHASE_HOLD_S each) rather than
+  continuously sweeping — an earlier sine-swept version made the pitch
+  glide rate itself a confound while tuning the moon voice's timbre
+  ("the speed of frequency increasing... is messing with my head").
+  Real phase names feed sky_model.moon_phase_info() for
+  /moon/phase_index and /moon/waxing, matching Main.py/stargazer.py's
+  own logic rather than placeholder numbers.
+- Stars/darkness is computed once at startup from DEMO_LATITUDE/
+  DEMO_LONGITUDE below via sky_model.estimate_darkness() (the same
+  real Walker's-Law model Main.py uses) and held constant for the rest
+  of the run — a real, stable, location-tied reading.
+
+This is why this file imports sky_model at all (previously it had no
+project imports, matching osc_to_sound.py's "no API keys or network
+access" philosophy) — both moon_phase_info() and estimate_darkness()
+only do local computation (a lookup table; reading the bundled CSV), so
+no network call or API key is introduced either way. The cloud gamma
+curve is still hardcoded to sky_model.perceived_cloud_cover()'s 0.55
+rather than imported, for the same "no live network dependency" reason.
 
 While running in an interactive terminal, press 1-9 to instantly hear
 that Bortle class instead of the real computed value (teaching/demo
@@ -60,7 +71,30 @@ DEMO_LONGITUDE = -71.0589
 # rather than imported, see module docstring.
 CLOUD_PERCEPTUAL_GAMMA = 0.55
 
-MOON_CYCLE_SECONDS = 2 * math.pi * 20.0  # matches the illumination sine below
+# Moon: a discrete 4-phase cycle (New -> First Quarter -> Full -> Last
+# Quarter -> repeat) held static for MOON_PHASE_HOLD_S each, replacing
+# an earlier continuously-oscillating sine sweep. Direct feedback: "the
+# speed of frequency increasing isn't a feature of my application and
+# is messing with my head" — a moving pitch target was its own
+# confound on top of whatever the moon voice itself sounded like,
+# unrelated to any actual design question. Static holds let each phase
+# be judged on its own. Real phase NAMES (not raw illumination alone)
+# feed sky_model.moon_phase_info() for /moon/phase_index and
+# /moon/waxing, same as Main.py/stargazer.py — so this is also real,
+# internally-consistent phase data, not placeholder numbers; useful
+# groundwork for whenever the moon voice starts reacting to
+# waxing/waning (still open, see v1_redesign.md's Feature 3b, Layer 2).
+# First Quarter -> Full -> Last Quarter -> New also happens to be a
+# genuine simplified lunar cycle (skipping the crescent/gibbous
+# in-between phases), not an arbitrary 4-step loop.
+MOON_PHASE_HOLD_S = 20.0
+MOON_PHASE_CYCLE = [
+    (0.0, "NEW_MOON"),
+    (0.5, "FIRST_QUARTER"),
+    (1.0, "FULL_MOON"),
+    (0.5, "LAST_QUARTER"),
+]
+MOON_PHASE_CYCLE_TOTAL_S = MOON_PHASE_HOLD_S * len(MOON_PHASE_CYCLE)
 
 # Bortle-input teaching control (1-9 keyboard, below) — a hardcoded
 # lookup table, not a formula. First attempt spaced darkness evenly
@@ -130,7 +164,8 @@ star_client = udp_client.SimpleUDPClient("127.0.0.1", STAR_PORT)
 
 print(f"[demo] Sending fake data -> 127.0.0.1:{MOON_PORT} and :{STAR_PORT}. Ctrl+C to stop.")
 print(f"[demo] Darkness fixed at {REAL_DARKNESS} (Bortle ~{sm.bortle_class(REAL_DARKNESS)}) "
-      f"for ({args.lat}, {args.lon}) — moon/clouds still oscillate, stars do not.")
+      f"for ({args.lat}, {args.lon}) — clouds oscillate, moon holds through "
+      f"New/First Quarter/Full/Last Quarter ({MOON_PHASE_HOLD_S:.0f}s each), stars fixed.")
 
 
 # ============================================================
@@ -187,18 +222,18 @@ try:
     while True:
         t = time.time() - t0
 
-        # Moon: a slow illumination cycle, rising and setting, plus a
-        # phase index/waxing bit derived from the same cycle so they
-        # stay internally consistent with the illumination value.
-        illumination = (math.sin(t / 20.0) + 1) / 2
-        above_horizon = int(math.sin(t / 35.0) > -0.3)
-        cycle_progress = (t / MOON_CYCLE_SECONDS) % 1.0  # 0=new .. 0.5=full .. 1=new
-        phase_index = int(cycle_progress * 8) % 8
-        waxing = int(cycle_progress < 0.5)
+        # Moon: static hold through New -> First Quarter -> Full ->
+        # Last Quarter -> repeat (see MOON_PHASE_CYCLE above). Always
+        # above_horizon — this demo's purpose is auditioning the moon
+        # voice itself, not simulating rise/set timing.
+        segment_i = int((t % MOON_PHASE_CYCLE_TOTAL_S) // MOON_PHASE_HOLD_S)
+        illumination, phase_name = MOON_PHASE_CYCLE[segment_i]
+        above_horizon = 1
+        phase = sm.moon_phase_info(phase_name)
         moon_client.send_message("/moon/illumination", illumination)
         moon_client.send_message("/moon/above_horizon", above_horizon)
-        moon_client.send_message("/moon/phase_index", phase_index)
-        moon_client.send_message("/moon/waxing", waxing)
+        moon_client.send_message("/moon/phase_index", phase["phase_index"])
+        moon_client.send_message("/moon/waxing", phase["waxing"])
 
         # Clouds: drifting in and out, sent already perceptually shaped
         # (osc_to_sound.py only listens for the shaped value now).

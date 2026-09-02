@@ -146,6 +146,82 @@ flagged.
    downward pitch drift, or a distinct timbre swap at new/full, is
    where that bit should actually become audible.
 
+### Feature 3b — moon voice redesign (Layer 1: done 2026-08-19→20; Layer 2: still open)
+
+The plumbing above shipped in the 2026-08-07 pass — `/moon/phase_index`
+and `/moon/waxing` have been sent by `Main.py` ever since. What's still
+true, months later: **nothing listens for either address.**
+`listen/osc_to_sound.py`'s moon voice is illumination-only — a single
+static sine (140–280Hz) plus one quiet fixed octave overtone (added
+purely for small-speaker audibility, see `CHANGELOG.md`'s moon-
+audibility entries — not a musicality decision). It reads as a test
+tone, not a presence: two different real moons at 50% illumination,
+one waxing and one waning, currently sound *identical*. Scoped to
+`listen/osc_to_sound.py` only — the Max collaborator is away for a
+while, see `MAX_INTERFACE.md`'s intro; sound-design item 3 above is
+still open on that side whenever that resumes.
+
+Also the reasoning for why this is next, ahead of other open items: of
+the three v1 signals, darkness is a one-time reveal for a fixed
+location (computed once at `Main.py` startup, structurally incapable
+of changing day to day) and clouds are a thin daily signal on their
+own. Moon phase is the one piece of the sky that gives someone a
+genuinely different, meaningful reason to check back daily for ~29.5
+days before it repeats — picked as the actual v1 daily-engagement
+hook, not just "the last unfinished item."
+
+Two-layer plan:
+
+**1. Timbre & space** — independent of any new data, testable
+immediately:
+- ✅ **Detuning across 3 voices (chorus).** Took 3 tuning rounds to
+  land right, each driven by specific listening feedback rather than
+  guessed — cents-based detuning turned out to produce a beat rate
+  that scaled with register (full moon measurably more wobbly than
+  new/half, since it sits an octave higher), fixed by switching to
+  fixed-**Hz** offsets instead, which keep the beat roughly constant
+  across the whole range. Full story, including the two attempts that
+  fell short and why, in `PSYCHOACOUSTICS.md` Part II §7-9.
+- 🟡 **Slow modulation ("breathing").** Partially covered as a side
+  effect — each detuned voice's offset already drifts slowly via an
+  independent LFO (so the *beat itself* isn't static), which was
+  necessary for the detuning to not read as mechanical. A dedicated
+  amplitude-breathing LFO, separate from that, was not added.
+- ⬜ **Stereo width.** Not done — still dead mono (identical signal on
+  both channels). The detuned voices are summed before panning, not
+  spread across the field.
+- ⬜→(tested, not changed) **Register.** Tested directly via A/B
+  (140–280Hz vs. 300–600Hz, same waveform) — confirmed register
+  placement was *not* the source of the "electronic" complaint
+  (chorus/stasis was), so the register itself was left at 140–280Hz
+  rather than changed. See `PSYCHOACOUSTICS.md` §7 for the ruling-out.
+
+**2. Character earned by real data** — same "earned, not decorative"
+principle as the star-pitch pentatonic work (`PSYCHOACOUSTICS.md` §4):
+- ⬜ **Waxing vs. waning shaping trajectory.** Still not consumed —
+  `/moon/phase_index`/`/moon/waxing` are sent (and, as of this pass,
+  `demo_sender.py`'s fake data now cycles through real phase names via
+  `sky_model.moon_phase_info()` rather than placeholder numbers, see
+  `PSYCHOACOUSTICS.md` §11) but nothing in `osc_to_sound.py` reacts to
+  either yet.
+- 🟡 **New moon vs. full moon differing beyond raw illumination.**
+  Partially addressed, differently than originally envisioned: rather
+  than full moon earning extra chorus width/richness specifically, the
+  *amplitude floor* at new moon was tuned (via direct incremental
+  listening, not derived) to a middle ground between "near-silent
+  realism" and "always perceptible" — new moon is still quieter than
+  full moon (~65% of its loudness) but no longer reads as barely-there.
+  See `PSYCHOACOUSTICS.md` §10 for the reasoning and the two
+  philosophically different directions that were on the table.
+
+Sequencing note, now that Layer 1 is mostly done: Layer 2's remaining
+piece (waxing/waning as audible trajectory) is the natural next step —
+the phase-cycle data groundwork from `demo_sender.py`'s rebuild is
+already in place to test it against. See `TODO.md` item 3 for the
+tracked status of this plan, `CHANGELOG.md` for every dated change and
+verification, and `PSYCHOACOUSTICS.md` Part II for the full reasoning
+trail.
+
 ## Application features (Demo)
 
 Both target the `listen/` Python stack (`osc_to_sound.py` /

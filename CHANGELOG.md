@@ -1,5 +1,160 @@
 # CHANGELOG
 
+## 2026-09-02 (1) — moon voice redesign merged: chorus/detune, new-moon floor; demo phase-cycle rebuild; a real bug fix along the way
+
+Merges the moon voice design worked out and A/B-tested over several
+prior sessions (2026-08-19→20, via throwaway scratch scripts, not the
+real project files until now) into the actual codebase, plus a
+`demo_sender.py` rebuild needed to properly audition it, plus a real
+pre-existing bug found while building that rebuild. Full reasoning
+trail — every A/B round, every measurement, why two earlier attempts
+at the detune fell short — is in `PSYCHOACOUSTICS.md` Part II
+(§7-11); this entry is the terse "what actually changed and what was
+verified" record. `LISTEN.md`'s sonic-parameters table, `SCIENCE.md`
+§5, `v1_redesign.md`'s Feature 3b, and `TODO.md` item 3 are all updated
+to match.
+
+### Changed — `listen/osc_to_sound.py`: moon voice
+
+Replaced the single-sine-plus-octave moon voice with a 3-voice
+detuned/chorused one, and raised the new-moon amplitude floor. Both
+changes came out of direct, iterative A/B listening against a
+throwaway scratch harness (loudness-matched via RMS at every step —
+never let a candidate simply be louder and get credited for "sounding
+better") before being merged here, not designed in the abstract.
+
+**Diagnosis, in order:**
+1. Reported "buzzing"/"electronic." FFT of the isolated signal showed
+   only 2 clean spectral peaks (fundamental + the intended quiet
+   octave) — ruled out synthesis-side distortion.
+2. A/B: same waveform, register shifted 140-280Hz → 300-600Hz.
+   Result: "its definitely not the pitch yet, its the electronic-ness"
+   — ruled out register placement as the cause.
+3. Reframed: a static, perfectly phase-locked, harmonically-simple
+   tone is close to the definition of a synthesizer test signal,
+   regardless of register. Fix direction: chorus (multiple detuned
+   voices), not a different single tone.
+
+**Detune tuning, 3 rounds:**
+- Round 1 — static ±7 cents, 3 voices (weights `[0.5, 1.0, 0.5]`).
+  Feedback: "too oscillatory... almost braying." Measured cause: a
+  fixed **0.6-2.3Hz** beat (the audible pulse from two close
+  frequencies drifting in and out of phase), slow enough to read as a
+  distinct periodic wobble, and static — never varying — so
+  mechanical rather than organic.
+- Round 2 — smaller ±3 cents + slow ±1.5c drift (independent 11s/13s
+  periods per side voice, so the two sides' beats don't sync).
+  Helped ("somewhere in between"), but full moon specifically reported
+  "less ok." Measured cause: cents are a ratio, so the beat rate
+  **scales with base frequency** — measured **0.73Hz at 140Hz vs.
+  1.46Hz at 280Hz**, exactly double, since full moon sits an octave
+  above new moon.
+- Round 3 (landed) — **fixed Hz offsets, not cents**:
+  `MOON_DETUNE_BASE_HZ = [-0.4, 0, +0.4]`,
+  `MOON_DETUNE_DRIFT_HZ = [0.2, 0, 0.2]` on independent
+  `MOON_DETUNE_DRIFT_PERIOD_S = [11.0, 1.0, 13.0]` — keeps the beat
+  rate ~constant regardless of register (`0.8Hz` steady-state,
+  `~1.2Hz` worst-case, everywhere 140-280Hz). Confirmed: full moon's
+  wobble dropped to "very slight." Direct reaction to the overall
+  direction: **"less like a bee, more like an orca."**
+
+**Gain correction:** detuned (near-unison) voices partially cancel
+instead of fully reinforcing — measured ~39% quieter than an
+equivalent single voice at the same amplitude target, an unfair A/B
+bias (quieter reading as "thinner"). Fixed via `MOON_DETUNE_GAIN_
+CORRECTION = 1.6674`, numerically converged (ratio of measured RMS, 6
+iterations) to restore exact parity. Verified this generalized beyond
+the single condition it was derived from — within ~4% independently at
+new/half/full moon.
+
+**New-moon amplitude floor:** `MOON_AMPLITUDE_FLOOR` raised
+`0.10 → 0.26`. Was inaudible/barely audible at new moon ("can't hear
+the sound still, or I barely do" — reported twice, across two separate
+detune rounds). Raised via direct incremental listening —
+`0.10, 0.14, 0.18, 0.22, 0.26`, `+0.04` steps, chosen deliberately
+small to avoid the overcorrection an earlier, unrelated moon-volume
+change had already run into once (see this file's 2026-08-08 moon-
+audibility entries) — landing where new moon read as
+quiet-but-present without erasing the loudness contrast against full
+moon entirely (new moon now ~65% of full moon's loudness, vs. ~39% at
+the original floor — compressed, not flattened). **Re-verified in the
+real full mix**, not just the isolated moon voice: the `tanh` limiter
+is shared across all 3 voices (moon + cloud noise + star grains summed
+once, then limited — not per-voice), so isolated-moon testing might
+not generalize. Re-tested with real cloud noise and real star grains
+playing simultaneously (the actual `AudioEngine`, not reimplemented) —
+RMS held within ~3% of the isolated numbers at a representative
+moderate cloud/star level.
+
+**Implementation notes:** `AudioEngine.__init__`'s single
+`self.moon_phase` float became `self.moon_voice_phases` (a list of 3,
+one running phase per detuned voice) plus a new `self.moon_drift_tt`
+clock driving the drift LFOs, independent of the voices' own phase
+accumulators. `moon_target`'s formula is otherwise unchanged
+(`(floor + 0.16×illumination) × night_boost`, gated by
+`above_horizon`/`mute_moon`) — only the floor constant and the
+waveform built from it changed.
+
+**Verified:** every constant above was derived via real measurement
+(FFT, RMS, computed beat frequencies) against either isolated scratch
+renders or the real `AudioEngine`/`STATE`, not asserted. After
+merging into the real file: re-ran the same RMS checks directly
+against the real `AudioEngine.render_block()` (not the scratch
+harness) at new/half/full moon — matched the scratch-tested numbers
+within measurement noise.
+
+### Changed — `listen/demo_sender.py`: moon phase cycle
+
+Was a continuous sine sweep on illumination — became its own confound
+once actually tuning the voice's timbre: "the speed of frequency
+increasing isn't a feature of my application and is messing with my
+head." Replaced with a **static hold through 4 real lunar phases**
+— New → First Quarter → Full → Last Quarter → repeat,
+`MOON_PHASE_HOLD_S = 20.0` seconds each (an 80s full cycle) — a
+genuine simplified real lunar cycle, not an arbitrary loop, per
+request ("20s New, 20s Half, 20s Full... 20s half and 20s new before
+repeating"). `above_horizon` is now always `1` (this demo's purpose is
+auditioning the moon voice itself, not simulating rise/set timing —
+previously it also oscillated, sometimes cutting the moon to silence
+mid-demo). Phase data is now real: each phase name feeds
+`sky_model.moon_phase_info()` for `/moon/phase_index` and
+`/moon/waxing` (matching `Main.py`/`stargazer.py`'s own logic) instead
+of numbers derived from the old sine's raw progress.
+
+**Verified:** live `pty`-free direct OSC sampling at `t=2/22/42/62/82s`
+across a full cycle — every illumination/phase_index/waxing/
+above_horizon value matched the intended schedule exactly, including
+the wrap back to New at `t=82s` confirming the loop repeats correctly.
+Separately verified the real `demo_sender.py` feeding the real
+`osc_to_sound.py`'s `STATE` end-to-end (not just demo_sender's own OSC
+output in isolation) — illumination stepped `0.0 → 0.5 → 1.0` at the
+right timestamps in `STATE.moon_illumination` itself.
+
+### Fixed — `Python Files/sky_model.py`: `moon_phase_info()` waxing bug
+
+Found while building the phase-cycle rebuild above, which needed
+`FIRST_QUARTER` to correctly read as waxing. The waxing/waning check
+was **substring-based** (`"WAXING" in key`) — silently wrong for
+`FIRST_QUARTER`, which is literally the midpoint of the waxing half of
+the cycle (between `WAXING_CRESCENT` and `WAXING_GIBBOUS`) but doesn't
+contain the word "WAXING" in its own name. Fixed to be **index-based**
+instead: `waxing = index in (0, 1, 2, 3)` (`NEW_MOON`..
+`WAXING_GIBBOUS`), preserving every other phase's existing (already
+correct) behavior — `FULL_MOON` stays grouped with the non-waxing half,
+same convention the old check already used.
+
+**Not a demo-only bug**: `Main.py` and `stargazer.py` both call this
+exact function on real AstronomyAPI data — real first-quarter moons
+have been mislabeled non-waxing this entire time, until this fix.
+
+**Verified:** re-ran `moon_phase_info()` against all 8 real
+`PHASE_ORDER` names before/after — confirmed only `FIRST_QUARTER`
+changed (`waxing: 0 → 1`), all 7 other phases identical to before.
+Also checked edge cases (`None`, unrecognized string, case/whitespace
+variants) — all still fall back sensibly.
+
+---
+
 ## 2026-08-20 (4) — fix, take two: `(3)` wasn't enough — a third nonlinearity in the twinkle generator itself
 
 Feedback right after `(3)` shipped, specific enough to act on directly:

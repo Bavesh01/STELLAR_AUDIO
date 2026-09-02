@@ -63,7 +63,8 @@
       "Bash(python3 -m py_compile osc_to_sound.py)",
       "Bash(python3 -m py_compile \"Python Files/Main.py\")",
       "Bash(python3 *)",
-      "Bash(grep -v \"^/home/bavesh/Documents/STELLAR_AUDIO/Python Files/stargazer.py$\")"
+      "Bash(grep -v \"^/home/bavesh/Documents/STELLAR_AUDIO/Python Files/stargazer.py$\")",
+      "Bash(python3 -m py_compile /tmp/claude-1000/-home-bavesh-Documents-STELLAR-AUDIO/f2752e84-d4ed-4ee0-b31b-668b7471f216/scratchpad/moon_register_ab.py)"
     ]
   }
 }

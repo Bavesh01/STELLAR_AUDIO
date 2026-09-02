@@ -367,5 +367,20 @@ def moon_phase_info(phase_name):
         index = PHASE_ORDER.index(key)
     except ValueError:
         index = -1
-    waxing = key == "NEW_MOON" or "WAXING" in key
+    # Index-based, not substring-based. The previous check
+    # (`"WAXING" in key`) mislabeled FIRST_QUARTER (index 2) as
+    # waxing=False — it's literally the midpoint of the waxing half of
+    # the cycle (between WAXING_CRESCENT and WAXING_GIBBOUS), it just
+    # doesn't happen to contain the word "WAXING" in its name. Indices
+    # 0-3 (NEW_MOON..WAXING_GIBBOUS) are the growing half; 4-7
+    # (FULL_MOON..WANING_CRESCENT) are not — FULL_MOON is grouped with
+    # the non-waxing half here, same convention the old check already
+    # used (it never matched FULL_MOON as waxing either). An
+    # unrecognised name (index -1) also correctly falls out as
+    # non-waxing. Found and fixed while building demo_sender.py's
+    # phase cycle, which needed FIRST_QUARTER to correctly read as
+    # waxing — see CHANGELOG.md. This also corrects real Main.py/
+    # stargazer.py output: both call this same function, so real
+    # first-quarter moons were mislabeled non-waxing before this fix.
+    waxing = index in (0, 1, 2, 3)
     return {"phase_name": phase_name, "phase_index": index, "waxing": int(waxing)}

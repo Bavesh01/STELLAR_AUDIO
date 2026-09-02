@@ -430,9 +430,54 @@ class Grain:
         self.life = life
 
 
+# ============================================================
+#  Moon voice — detuned/chorused, register-independent beat
+# ============================================================
+# See PSYCHOACOUSTICS.md for the full design journey. Short version: a
+# single bare sine + phase-locked octave overtone read as "electronic"
+# regardless of register — confirmed by A/B: shifting the whole
+# 140-280Hz range up didn't change the complaint. Fixed by chorusing —
+# 3 slightly detuned copies of the fundamental (+overtone) instead of
+# one — the same mechanism that makes a choir sound like more than one
+# voice, versus a perfectly pure/static tone reading as synthetic.
+#
+# Detune is in fixed Hz, not cents: a cents-based version was tried
+# first and produced a beat rate that DOUBLED between new moon (140Hz)
+# and full moon (280Hz) for the same cents value (measured
+# 0.73Hz -> 1.46Hz) — matching direct feedback that full moon
+# specifically sounded "less ok"/more wobbly than new/half. Constant Hz
+# keeps the beat rate ~the same regardless of register (0.8Hz
+# steady-state, ~1.2Hz worst-case, everywhere in 140-280Hz).
+MOON_DETUNE_BASE_HZ = [-0.4, 0.0, 0.4]           # side voices' fixed offset from the fundamental
+MOON_DETUNE_DRIFT_HZ = [0.2, 0.0, 0.2]           # +/- range of a slow wobble on top of the base offset
+MOON_DETUNE_DRIFT_PERIOD_S = [11.0, 1.0, 13.0]   # deliberately mismatched periods, so the two sides'
+                                                   # drift never locks into one repeating beat pattern
+MOON_DETUNE_WEIGHTS = [0.5, 1.0, 0.5]
+# Detuned voices partially cancel instead of fully reinforcing (that's
+# inherent to chorus — near-unison, not unison) — without this, the
+# detuned voice measured ~39% quieter than a single voice at the same
+# amplitude target, an unfair "sounds thinner" bias that was really
+# just "is quieter." Numerically converged (ratio of measured RMS, 6
+# iterations) to match a plain single voice's loudness.
+MOON_DETUNE_GAIN_CORRECTION = 1.6674
+# Amplitude floor at illumination=0 (true new moon). Was 0.10 — had
+# real, audible presence even at new moon, reported as "can't hear it,
+# or barely." Raised via direct incremental listening (0.10, 0.14,
+# 0.18, 0.22, 0.26 — +0.04 steps, smallest jump that still moved the
+# needle each round) to where new moon read as appropriately
+# quiet-but-present rather than near-silent, without fully erasing the
+# loudness contrast against full moon (new moon still ~65% of full
+# moon's loudness at 0.26, down from ~39% originally — compressed, not
+# flattened). Re-verified in the actual full mix (real clouds + real
+# star grains through the same shared tanh limiter, not just the moon
+# voice isolated) before landing on this value.
+MOON_AMPLITUDE_FLOOR = 0.26
+
+
 class AudioEngine:
     def __init__(self):
-        self.moon_phase = 0.0
+        self.moon_voice_phases = [0.0, 0.0, 0.0]  # one running phase per detuned voice
+        self.moon_drift_tt = 0.0  # separate clock driving the detune-drift LFOs
         self.moon_amp = 0.0
         self.noise_amp = 0.0
         self.grains: List[Grain] = []
@@ -460,26 +505,28 @@ class AudioEngine:
 
         t = np.arange(n) / SAMPLE_RATE
 
-        # --- Moon: soft sine drone ---
-        # Was 60-180Hz at amplitude ~0.08-0.26 — reported inaudible on
-        # typical (small/laptop) speakers, which reproduce that low a
-        # fundamental poorly, especially as a bare sine with no
-        # overtones to give the ear something to latch onto. Raised
-        # into a range small speakers actually reproduce, made
-        # louder, and added a quiet octave-up overtone (phase-locked
-        # to the fundamental, no extra state needed) purely for
-        # presence/audibility — not aiming for a "richer" tone, just
-        # an audible one. See LISTEN.md's sonic-parameters table.
-        moon_freq = 140.0 + illumination * 140.0  # 140-280 Hz
+        # --- Moon: 3-voice detuned drone (see MOON_DETUNE_* above) ---
+        moon_base_freq = 140.0 + illumination * 140.0  # 140-280 Hz
         night_boost = 0.5 + 0.5 * (night_depth if is_night else 0.15)
-        moon_target = (0.10 + 0.16 * illumination) * (1.0 if above_horizon else 0.0) * night_boost
+        moon_target = (MOON_AMPLITUDE_FLOOR + 0.16 * illumination) * (1.0 if above_horizon else 0.0) * night_boost
         if mute_moon:
             moon_target = 0.0
         self.moon_amp += (moon_target - self.moon_amp) * 0.15  # smooth toward target
-        moon_fundamental = np.sin(self.moon_phase + 2 * math.pi * moon_freq * t)
-        moon_overtone = np.sin(2 * self.moon_phase + 2 * math.pi * (2 * moon_freq) * t)
-        moon_wave = (moon_fundamental + 0.2 * moon_overtone) * self.moon_amp
-        self.moon_phase = (self.moon_phase + 2 * math.pi * moon_freq * dt_block) % (2 * math.pi)
+        moon_weight_sum = sum(MOON_DETUNE_WEIGHTS)
+        moon_wave = np.zeros(n)
+        for v in range(3):
+            drift = MOON_DETUNE_DRIFT_HZ[v] * math.sin(
+                2 * math.pi * self.moon_drift_tt / MOON_DETUNE_DRIFT_PERIOD_S[v]
+            )
+            freq = moon_base_freq + MOON_DETUNE_BASE_HZ[v] + drift
+            fundamental = np.sin(self.moon_voice_phases[v] + 2 * math.pi * freq * t)
+            overtone = np.sin(2 * self.moon_voice_phases[v] + 2 * math.pi * (2 * freq) * t)
+            moon_wave += MOON_DETUNE_WEIGHTS[v] * (fundamental + 0.2 * overtone)
+            self.moon_voice_phases[v] = (
+                self.moon_voice_phases[v] + 2 * math.pi * freq * dt_block
+            ) % (2 * math.pi)
+        moon_wave = (moon_wave / moon_weight_sum) * self.moon_amp * MOON_DETUNE_GAIN_CORRECTION
+        self.moon_drift_tt += dt_block
 
         # --- Clouds: filtered noise bed ---
         # Perceptual cloud density sets both loudness and how

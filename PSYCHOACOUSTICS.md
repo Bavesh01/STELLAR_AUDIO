@@ -11,6 +11,8 @@ worth writing down before it's forgotten.
 
 ---
 
+# Part I — Star pitch: pentatonic quantization
+
 ## 1. The problem: random pitch, random dissonance
 
 The star-twinkle generator originally picked each grain's frequency
@@ -159,6 +161,190 @@ against real literature yet:
   entries) is arguably the same *family* of decision as this one — an
   octave is the most consonant interval there is, which is exactly why
   it reads as "more of the same tone" rather than a second competing
-  pitch. Worth a moment's thought on whether it should be documented
-  here in more depth, or whether it's different enough (audibility, not
-  consonance) to leave where it is.
+  pitch. Since written, this stopped being purely hypothetical — see
+  §7-11 below, where the moon voice got its own multi-round tuning
+  pass covering exactly this kind of question.
+
+---
+
+# Part II — Moon voice: detuning and the register-independent beat problem
+
+Same spirit as Part I, different mechanism entirely: this is chorus/
+detuning (a timbre decision — how many voices, how far apart, how
+static), not scale quantization. Written up in the order it was
+actually discovered, including two attempts that didn't fully work,
+because the reasoning for *why* they fell short is exactly what led to
+the fix that did.
+
+## 7. The "electronic" problem wasn't about pitch placement
+
+The moon voice was a single bare sine plus one phase-locked octave
+overtone — reported as "buzzing," "electronic." First hypothesis:
+wrong register (140-280Hz is close to where AC hum/motor drones live).
+Ruled out in two steps:
+
+- **FFT analysis of the isolated signal**: exactly two clean spectral
+  peaks (fundamental + the intended quiet octave), no distortion
+  products from the `tanh` limiter or anything else. The complaint
+  wasn't synthesis-side impurity.
+- **Direct A/B, same waveform, register shifted up** (140-280Hz vs.
+  300-600Hz): "its definitely not the pitch yet, its the
+  electronic-ness."
+
+That result reframes the actual problem: a perfectly static, perfectly
+phase-locked, harmonically-simple two-partial tone is close to the
+literal definition of a synthesizer test signal, regardless of which
+register it sits in. Purity and stasis are the tell, not pitch.
+
+## 8. Chorus, and why fixed Hz rather than cents
+
+**The fix directionally**: 2-3 slightly detuned copies of the
+fundamental+overtone instead of one. This is the standard mechanism
+for turning "tone" into "presence" — the beating between
+near-identical, slightly-offset pitches is what makes a choir or a
+string section read as more than one instrument, versus a single
+voice's mathematical purity.
+
+**Getting the detune amount right took two more rounds**, each driven
+by specific, diagnosable feedback rather than guessing:
+
+- **Attempt 1 — static ±7 cents.** Feedback: "too oscillatory...
+  almost braying." Diagnosed by computing the actual beat frequency
+  (the audible pulse rate produced when two close-but-different
+  frequencies drift in and out of phase): **0.6-2.3Hz** depending on
+  register — slow enough for the ear to lock onto as a distinct,
+  regular pulse (essentially tremolo at too slow a rate) rather than
+  fuse into thickness. And because the detune was *static* — the same
+  fixed offset held forever — that pulse never varied, reading as
+  mechanical rather than organic. Real chorus/ensemble effects
+  specifically avoid this by never letting the detune sit still.
+- **Attempt 2 — smaller (±3c) + slow drift.** Helped ("somewhere in
+  between"), but surfaced a second, separate problem: full moon
+  specifically was reported "less ok" than new/half. Computed why:
+  cents are a *ratio*, so the same cents value produces a beat that
+  **scales with the base frequency** — measured **0.73Hz at 140Hz
+  (new moon) vs. 1.46Hz at 280Hz (full moon)**, exactly double. Full
+  moon sitting an octave above new moon meant it was structurally
+  twice as wobbly under any cents-based scheme, not an inconsistent
+  ear.
+- **Attempt 3 (landed) — fixed Hz offsets, not cents.** `±0.4Hz` base
+  offset per side voice, `±0.2Hz` further slow drift on independent
+  `11s`/`13s` periods (so the two sides' beats never lock into one
+  repeating pattern) — keeps the beat rate **constant regardless of
+  register** (`0.8Hz` steady-state, `~1.2Hz` worst-case, everywhere in
+  140-280Hz). Confirmed: full moon's wobble dropped to "very slight,"
+  consistent with new/half. Direct reaction to the overall chorus
+  direction: **"less like a bee, more like an orca."**
+
+## 9. The detuned voices needed their own gain correction
+
+Detuned (near-unison, not unison) voices don't reinforce as strongly
+as fully coherent ones — that partial cancellation *is* what produces
+the beating in the first place, so it's inherent to the effect, not a
+flaw to eliminate. But it meant a naive weight-sum normalization left
+the chorused candidate measurably quieter than an equivalent single
+voice (~39% down, measured) — an unfair A/B, since "sounds thinner"
+would really have meant "is quieter," not an actual timbre difference.
+Fixed by numerically converging a gain correction (ratio of measured
+RMS, 6 iterations) to `1.6674×`, restoring exact loudness parity.
+Verified this generalized beyond the single condition it was derived
+from — held within ~4% (below a perceptible difference) independently
+checked at three static illumination points.
+
+## 10. The new-moon floor: earned quiet, not earned silence
+
+Same "earned, not decorative" spirit as Part I's density-quantization
+work (§4), but arrived at through direct iterative listening rather
+than settled in the abstract beforehand. The original `0.10` amplitude
+floor gave new moon real, audible presence even at illumination=0,
+reported across multiple sessions as "can't hear it, or barely."
+
+Two philosophically different resolutions were genuinely on the table:
+lean fully into realism (a real new moon reflects almost no light —
+push the floor toward near-silence, matching the original "new moon
+should earn almost nothing" language from `v1_redesign.md`'s Feature
+3b plan), or prioritize "always at least perceptible" over strict
+astronomical accuracy. Landed deliberately in between, via small
+increments (`0.10 → 0.14 → 0.18 → 0.22 → 0.26`, `+0.04` steps — small
+enough to avoid the overcorrection risk an earlier, unrelated
+moon-volume change had already run into once, per that entry in
+`CHANGELOG.md`) rather than picked a priori, stopping once new moon
+read as appropriately present without erasing the contrast against
+full moon entirely (still ~65% of full moon's loudness at `0.26`, down
+from ~39% at the original floor — compressed, not flattened).
+
+**Why not just silence, though — the fuller reasoning, surfaced across
+a couple of follow-up conversations:**
+- **Structural precedent already in this codebase**: the cloud noise
+  bed's own `0.03` floor exists for the identical "never fully silent"
+  reason (see its code comment). Total silence is ambiguous — new
+  moon? below horizon? muted? the whole system stalled? — while a
+  faint, present tone confirms the app is alive and tracking a real,
+  known state. Same principle behind this session's `⚠ STALE`
+  indicator: absence of signal is not itself information.
+- **A real astronomical nudge in the same direction**: a new moon
+  isn't perfectly dark even in reality — earthshine (sunlight
+  reflected off Earth, faintly lighting the moon's dark side, "the old
+  moon in the new moon's arms") gives it a little real presence. A
+  hard zero would arguably be *less* astronomically honest than a
+  soft floor, not more.
+- **The deeper one — translation, not transcription.** New moon isn't
+  only a light level; it carries real cultural/calendrical weight —
+  many lunar and lunisolar calendars (Islamic, Hebrew, Chinese, others)
+  mark the start of the month at new moon, historically the trigger
+  for sighting-based observances, planting, and tide schedules.
+  Culturally it's often the *most* significant night of the cycle, the
+  photometric inverse of its own brightness ranking. A purely
+  illumination-linear mapping translates the light faithfully but
+  discards that significance entirely — and a sonification project has
+  both the license and the responsibility to choose what gets
+  emphasized, not just transcribe the measurement. The floor increase
+  above is a first, modest move in that direction, not a resolution of
+  it: new moon is still a quieter point on the *same continuous curve*
+  every other phase sits on, not yet a distinct marker/event the way
+  its cultural role would suggest. That's real, separate, larger
+  design work — deliberately not scoped or started here.
+
+Then re-verified somewhere the isolated tests couldn't show: the
+`tanh` limiter is a **shared, final-mix-stage** effect (moon + cloud
+noise + star grains all summed together, then limited once — not
+per-voice), so a floor tuned with clouds/stars muted might behave
+differently once they're actually sharing that limiter. Re-tested with
+real cloud noise and real star grains playing simultaneously (the
+actual `AudioEngine` class, not reimplemented) — RMS held within ~3%
+of the isolated numbers at a representative moderate cloud/star level,
+confirming the floor choice generalizes rather than assuming it would.
+
+## 11. Why the demo's moon phase became a static cycle, not a sweep
+
+`demo_sender.py`'s moon illumination originally swept continuously via
+a sine wave — for the same reason most of this project's demo
+oscillators exist, "so there's something to hear moving." That became
+a genuine confound once actually tuning the voice's *timbre*: "the
+speed of frequency increasing isn't a feature of my application and is
+messing with my head" — the pitch-glide rate itself was competing for
+attention with the actual thing being judged (chorus/detune
+character), an unrelated variable moving at the same time.
+
+Replaced with a static hold through 4 real lunar phases — New, First
+Quarter, Full, Last Quarter — 20s each, repeating: a genuine
+simplified lunar cycle, not an arbitrary 4-step loop, so each phase
+can be judged purely on its own with nothing else shifting underneath
+it. Side benefit: real phase *names* now feed
+`sky_model.moon_phase_info()` (the same function `Main.py`/
+`stargazer.py` use) for `/moon/phase_index` and `/moon/waxing`, rather
+than placeholder numbers — useful groundwork for whenever the moon
+voice actually starts reacting to waxing/waning (still open, see
+`v1_redesign.md`'s Feature 3b, Layer 2).
+
+Building this surfaced a real, separate, pre-existing bug:
+`moon_phase_info()`'s waxing/waning check was substring-based
+(`"WAXING" in key`), which silently mislabeled `FIRST_QUARTER` as
+non-waxing — that string doesn't literally contain "WAXING" despite
+being the exact midpoint of the waxing half of the cycle. Fixed to be
+index-based instead (see `SCIENCE.md` §5). Not demo-only: `Main.py`/
+`stargazer.py` call this exact function, so real first-quarter moons
+were mislabeled before this fix too.
+
+See `CHANGELOG.md` for the dated entries and every verification run
+behind the numbers above.

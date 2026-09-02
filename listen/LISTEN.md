@@ -54,11 +54,14 @@ source .venv/bin/activate
 python listen/osc_to_sound.py
 ```
 
-You should hear a soft moon drone rising and falling, a cloud noise bed
-drifting in volume and dullness, and star "twinkle" blips at a pace set
-by the fixed darkness value (dense/frequent near pristine, sparse/rare
-near light-polluted — a heavily light-polluted default location like
-Boston will sound noticeably sparse). Ctrl+C either one to stop.
+You should hear the moon drone step through New → First Quarter → Full
+→ Last Quarter → repeat (20s each — a static hold per phase, not a
+continuous sweep, so each one can be judged on its own), a cloud noise
+bed drifting in volume and dullness, and star "twinkle" blips at a
+pace set by the fixed darkness value (dense/frequent near pristine,
+sparse/rare near light-polluted — a heavily light-polluted default
+location like Boston will sound noticeably sparse). Ctrl+C either one
+to stop.
 
 **Teaching/demo aid — hear any Bortle class on demand.** While
 `demo_sender.py` is running in an interactive terminal, press `1`–`9`
@@ -179,13 +182,24 @@ before anything actually distorts.
 | Block size | `1024` samples (~23ms/block — also the granularity of `STATE` reads and the smoothing steps below) |
 | Output limiter | `tanh(stereo * 1.3)` on the final L/R mix |
 
-**Moon — sine drone**
+**Moon — 3-voice detuned drone**
+
+Was a single bare sine + phase-locked octave overtone — read as
+"electronic"/a test tone at any register (confirmed by A/B: shifting
+the whole range up didn't fix it). Now 3 slightly detuned copies of
+the fundamental+overtone, the same chorus mechanism that makes a choir
+sound like more than one voice. Full design rationale, including why
+two earlier attempts (bare register shift; cents-based detuning) fell
+short, in `PSYCHOACOUSTICS.md`.
 
 | Parameter | Value | Driven by |
 |---|---|---|
-| Fundamental frequency | `140 Hz` (new moon) → `280 Hz` (full moon) | `/moon/illumination` |
-| Overtone | one octave above the fundamental, phase-locked, mixed at `0.2×` the fundamental's amplitude — added purely for audibility/presence on small speakers, not for tonal richness | — |
-| Amplitude target | `(0.10 + 0.16 × illumination) × night_boost`, forced to `0` when below the horizon or muted | `/moon/illumination`, `/moon/above_horizon` |
+| Base fundamental frequency | `140 Hz` (new moon) → `280 Hz` (full moon) | `/moon/illumination` |
+| Detune (3 voices) | fixed **Hz** offsets `[-0.4, 0, +0.4]` from the base fundamental, weighted `[0.5, 1.0, 0.5]` — fixed Hz, not cents, so the resulting beat rate stays ~constant across the whole 140-280Hz register instead of doubling at the high end (an earlier cents-based version did double: measured 0.73Hz→1.46Hz) | — |
+| Detune drift | each side voice's offset also wobbles ±`0.2 Hz` via a slow sine, on independent `11s`/`13s` periods (center voice fixed) — keeps the beat non-static so it doesn't read as a fixed, mechanical pulse | — |
+| Overtone (per voice) | one octave above that voice's frequency, phase-locked to it, mixed at `0.2×` — same as before, purely for small-speaker audibility | — |
+| Detune gain correction | `1.6674×` — detuned (near-unison, not unison) voices partially cancel instead of fully reinforcing; this numerically-converged factor restores loudness parity with a single plain voice at the same amplitude target | — |
+| Amplitude target | `(0.26 + 0.16 × illumination) × night_boost`, forced to `0` when below the horizon or muted. Floor was `0.10` — new moon had real, if faint, presence; raised via incremental listening (`+0.04` steps) to feel appropriately quiet-but-present without erasing the new/full moon loudness contrast (new moon still ~65% of full moon's loudness at `0.26`, vs. ~39% originally) | `/moon/illumination`, `/moon/above_horizon` |
 | Night boost | `0.5 + 0.5 × night_depth` if `/time/is_night`, else a flat `0.5 + 0.5 × 0.15 = 0.575` | `/time/is_night`, `/time/night_depth` |
 | Amplitude smoothing | one-pole toward target, `15%` of the gap closed per block (~a few blocks to settle, avoids clicks on sudden changes) | — |
 

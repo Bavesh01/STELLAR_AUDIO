@@ -46,22 +46,36 @@
    anything different, in either `listen/osc_to_sound.py` or the Max
    patch — that sound-design step is still open.
 
-   **Next up (planned, not started).** Current moon voice is a single
-   static sine + quiet octave — reads as a test tone, not a presence.
-   Two-layer plan discussed:
-   - **Timbre/space:** gentle detuning across 2-3 voices (chorus —
-     the standard "tone" → "alive" trick), slow amplitude/pitch LFO
-     ("breathing," ~5-15s), actual stereo width (currently dead mono),
-     reconsider the 140-280Hz register (warm/low, not silvery) — maybe
-     a quiet higher shimmer layer beyond just the octave.
-   - **Character earned by data**, closing the gap above: waxing vs.
-     waning should shape trajectory (brightening vs. dimming over
-     time), not just be silently ignored — right now 50% illumination
-     sounds identical either way. New moon vs. full moon should differ
-     in more than raw illumination too — new moon near-silent even
-     above horizon (matches reality), full moon gets the richest/
-     widest/most chorused version of the voice.
-   
+   **Update (2026-08-19→20): Layer 1 (timbre/space) mostly done.**
+   The moon voice is no longer a single static sine — it's now 3
+   slightly detuned voices (chorus), tuned over 3 rounds of direct
+   listening feedback (a first attempt at ±7 cents was "too
+   oscillatory... almost braying"; switching to fixed-Hz detune
+   instead of cents fixed a second issue where full moon was
+   measurably more wobbly than new/half, since cents-based detuning
+   scales with register). Also tuned: the new-moon amplitude floor,
+   raised in small increments after "can't hear the new moon" feedback,
+   landing on a middle ground between realism and audibility. Full
+   reasoning trail, including the two attempts that didn't fully work
+   and why, in `PSYCHOACOUSTICS.md` Part II. **Still open from Layer
+   1:** dedicated amplitude "breathing" LFO (partially covered by the
+   detune drift, not a separate thing), stereo width (still mono),
+   register reconsideration (tested via A/B, ruled out as the actual
+   problem, left unchanged).
+
+   **Layer 2 (character earned by real data) — still open.** Waxing
+   vs. waning still isn't consumed by the audio engine at all — 50%
+   illumination still sounds identical whether waxing or waning.
+   `demo_sender.py` was rebuilt to cycle through 4 real lunar phases
+   (New/First Quarter/Full/Last Quarter, 20s each) with real
+   `sky_model.moon_phase_info()`-derived phase data, as groundwork for
+   this — but nothing plays that data differently yet. A real,
+   pre-existing bug was found and fixed while building this:
+   `moon_phase_info()`'s waxing check was substring-based and
+   mislabeled `FIRST_QUARTER` as non-waxing (see `SCIENCE.md` §5) —
+   affected real `Main.py`/`stargazer.py` output too, not just the
+   demo.
+
    Sequenced after the Bortle-scale demo control (done) and before the
    larger "specific stars/planets" idea (Production, not scoped yet) —
    moon was picked as the actual v1 daily-engagement hook: darkness is
@@ -119,4 +133,27 @@ deferred" section)*
   `listen/LISTEN.md` and `CHANGELOG.md` for the full story.
 
 - **Deployment:** Can it be deployed without using MAX/MSP? Not sure yet, but could be a website if possible.
+
+- **Ensemble analysis (post-v1):** Testing star + moon together (not
+  isolated) is hitting a real perceptual ceiling — hard to judge
+  musicality or tell subtle changes apart once both voices are playing
+  at once. Nearly all tuning so far (pentatonic quantization, moon
+  detuning) was verified voice-by-voice, with only a light loudness
+  check of the full mix at the end — not a real look at how the voices
+  interact: masking, register/frequency conflicts, how much
+  simultaneous information a listener can actually track. Worth
+  dedicated thought once v1's individual voices are settled, not
+  folded into single-voice tuning. Not started.
+
+## Process
+
+- **Doc verbosity/tone.** `PSYCHOACOUSTICS.md` Part II (moon) reads as
+  over-explaining small tactical calls (Hz vs. cents mechanics, the
+  exact `0.04` floor-increment schedule) as design philosophy — Part I
+  (stars) stayed grounded in real substance (critical bands,
+  established scale theory) and proportionate. `PSYCHOACOUSTICS.md`/
+  `SCIENCE.md` are user-facing and should read as genuine domain
+  engagement, not an implementation log — that level of granular detail
+  belongs in `CHANGELOG.md` instead. Needs an editorial trim of Part II
+  specifically, and more restraint on future entries. Not started.
 

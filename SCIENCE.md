@@ -222,7 +222,14 @@ crescent).
 **Method** (`moon_phase_info()`): reads AstronomyAPI's own categorical
 phase string (`extraInfo.phase.string`, e.g. `"WAXING_GIBBOUS"`) and
 maps it to an ordinal 0–7 index and a waxing/waning boolean, rather than
-inferring the trend by differencing illumination across updates.
+inferring the trend by differencing illumination across updates. The
+waxing/waning boolean is index-based (`index in (0,1,2,3)`, i.e.
+`NEW_MOON..WAXING_GIBBOUS`) — **was** substring-based (`"WAXING" in
+key`) until a bug fix (2026-08-20+ session): that check silently
+mislabeled `FIRST_QUARTER` as non-waxing, since that string doesn't
+literally contain the word "WAXING" despite being the exact midpoint
+of the waxing half of the cycle. Affected real `Main.py`/`stargazer.py`
+output, not just a cosmetic issue — see `CHANGELOG.md`.
 
 **Limitations:**
 - **The exact AstronomyAPI string format wasn't re-verified against a
