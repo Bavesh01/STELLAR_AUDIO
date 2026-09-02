@@ -1,6 +1,81 @@
 # CHANGELOG
 
-## 2026-09-02 (1) — moon voice redesign merged: chorus/detune, new-moon floor; demo phase-cycle rebuild; a real bug fix along the way
+## 2026-09-02 (3) — moon: `MOON_AMPLITUDE_FLOOR` raised again, `0.26 → 0.30`
+
+Follow-up after `(1)`/`(2)`: half and full moon confirmed good, but new
+moon "still feels a bit inaudible, like I am struggling to hear it" —
+explicitly noted as *partly* a good thing (matches new moon's real
+near-invisibility), just wanted the gap closed by a small margin, not
+erased.
+
+Tested via the same throwaway-script A/B pattern as `(1)`'s original
+floor climb, this time with silent gaps inserted between samples (per
+direct feedback that back-to-back comparisons weren't leaving enough
+time to register a difference) — new moon only, at `0.26` (current),
+`0.30`, `0.34`:
+
+```
+0.26: RMS=0.2131   0.30: RMS=0.2432   0.34: RMS=0.2724
+```
+
+Landed on **`0.30`**. Separately tested whether new moon's fixed pitch
+itself (independent of floor) mattered — `140Hz` (current) vs. `150Hz`
+vs. `160Hz`, all at `floor=0.30`, loudness-matched (confirmed identical
+RMS, pitch doesn't affect amplitude in this design) — inconclusive
+enough that pitch was left at `140Hz`; only the floor changed here.
+
+### Changed — `listen/osc_to_sound.py`
+
+- `MOON_AMPLITUDE_FLOOR`: `0.26 → 0.30`. New moon RMS in the real
+  `AudioEngine` (clouds/stars muted, isolated): `0.2131 → 0.2534`
+  (matches the scratch-tested `0.30` figure). Half/full moon rise too,
+  proportionally less (floor is a smaller fraction of their total
+  amplitude) — half `0.2724 → 0.3039`, full `0.3277 → 0.3623`.
+- Code comment trimmed to point here instead of repeating the full
+  incremental-listening trail inline (per feedback that this level of
+  procedural detail belongs in this file, not the code comment or
+  `PSYCHOACOUSTICS.md`/`SCIENCE.md`).
+
+Not re-verified in the full mix with real clouds/stars this round
+(unlike `(1)`'s `0.26` change) — worth doing if this value gets
+revisited again.
+
+---
+
+## 2026-09-02 (2) — moon register: tested 4 alternatives, kept 140-280Hz
+
+Follow-up exploration after `(1)` landed the chorus/detune/floor work:
+is `140–280Hz` actually the right register for the moon, independent
+of the "electronic" complaint already solved by detuning? Prompted by
+a genuine open question, not a bug report — what pitch range should
+"read as moon," informed by real vocal-range (Fach) and instrumental
+reference points (celesta's bright register for "magical/ethereal,"
+vs. the low, brooding register Beethoven's *Moonlight Sonata* actually
+uses despite its name) rather than picked arbitrarily.
+
+Four register candidates were A/B'd against the current range, all at
+the accepted design (3-voice detuned chorus, floor=0.26), across
+New/Half/Full moon, loudness-matched (register doesn't affect
+amplitude in this design, confirmed identical RMS per pair before each
+listen):
+
+- `300–600Hz` and `600–1200Hz` — both read as heading into "siren/alarm
+  territory," rejected quickly.
+- `200–400Hz` (a modest step up) and `220–350Hz` (a "luminous midrange"
+  reference pulled from an outside source — grounded in one real fact,
+  `220Hz` is standard A3 tuning pitch, but "luminous midrange" itself
+  isn't a term with rigorous psychoacoustic backing) — both tested
+  more carefully, including regrouping playback (all of A, then all of
+  B, rather than interleaved) and adding silent gaps between samples
+  after feedback that back-to-back comparison wasn't giving enough
+  time to actually register a difference. Verdict: "it doesn't get me
+  closer."
+
+**Kept `140–280Hz` as-is.** All four alternatives were genuinely
+listened to, not dismissed — none of them moved the moon voice closer
+to "moon" than the current range already was. Worth having on record
+that this was tested and not just left unquestioned.
+
 
 Merges the moon voice design worked out and A/B-tested over several
 prior sessions (2026-08-19→20, via throwaway scratch scripts, not the

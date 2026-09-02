@@ -84,6 +84,38 @@
    only for now — Max collaborator is away for a while, see
    `MAX_INTERFACE.md`'s intro.
 
+   **Checkpoint (2026-09-02): "~75% there, enough balance between
+   representation and presentation."** User's own verdict after a
+   register exploration (4 alternatives A/B'd against 140-280Hz, none
+   beat it — see `CHANGELOG.md`) and a second new-moon floor raise
+   (`0.26 → 0.30`, still audible-but-quiet by design). Good stopping
+   point for this pass — the two open threads for whenever it resumes:
+   Layer 2's waxing/waning trajectory (above), and the "new moon as
+   calendar event, not just a light level" reframe (translation over
+   transcription — see `PSYCHOACOUSTICS.md` §10's third bullet),
+   deliberately parked as its own larger, not-yet-scoped design
+   question rather than folded into this pass.
+
+   **Bigger open question, explicitly parked for real composition/
+   production judgement rather than solved solo here: should the moon
+   graduate from one detuned voice into an actual chord** — 2-3
+   distinct pitches, each potentially carrying a different piece of
+   information (e.g. illumination, waxing/waning, altitude), rather
+   than 3 near-unison voices reading as one thing? Real architectural
+   difference from the current chorus/detuning, not an extension of it.
+   Altitude specifically raised as possibly wanting its own
+   sonification treatment too — stereo pan, breathing rate/depth, or
+   drift direction near the horizon — but genuinely undecided, not a
+   spec, don't build from this line alone.
+
+   Direct tension worth holding onto rather than resolving by just
+   adding things: "good economy" — every simultaneously-mapped
+   dimension risks masking the others, and star+moon together are
+   already hitting a perceptual ceiling with far less going on (see the
+   **Ensemble analysis** item under Production, below). More voices/
+   dimensions on the moon specifically cuts against that, not with it —
+   worth reconciling together, not solved by instinct alone.
+
 -- That is enough for v1, as the expectation is for the user to feel a difference and point out data --
 
 ## Application features

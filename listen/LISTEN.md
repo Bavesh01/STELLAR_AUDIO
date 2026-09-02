@@ -199,7 +199,7 @@ short, in `PSYCHOACOUSTICS.md`.
 | Detune drift | each side voice's offset also wobbles ±`0.2 Hz` via a slow sine, on independent `11s`/`13s` periods (center voice fixed) — keeps the beat non-static so it doesn't read as a fixed, mechanical pulse | — |
 | Overtone (per voice) | one octave above that voice's frequency, phase-locked to it, mixed at `0.2×` — same as before, purely for small-speaker audibility | — |
 | Detune gain correction | `1.6674×` — detuned (near-unison, not unison) voices partially cancel instead of fully reinforcing; this numerically-converged factor restores loudness parity with a single plain voice at the same amplitude target | — |
-| Amplitude target | `(0.26 + 0.16 × illumination) × night_boost`, forced to `0` when below the horizon or muted. Floor was `0.10` — new moon had real, if faint, presence; raised via incremental listening (`+0.04` steps) to feel appropriately quiet-but-present without erasing the new/full moon loudness contrast (new moon still ~65% of full moon's loudness at `0.26`, vs. ~39% originally) | `/moon/illumination`, `/moon/above_horizon` |
+| Amplitude target | `(0.30 + 0.16 × illumination) × night_boost`, forced to `0` when below the horizon or muted. Floor raised twice (`0.10 → 0.26 → 0.30`) via incremental listening, each round chasing new moon still feeling under-audible — see `CHANGELOG.md` for the trail | `/moon/illumination`, `/moon/above_horizon` |
 | Night boost | `0.5 + 0.5 × night_depth` if `/time/is_night`, else a flat `0.5 + 0.5 × 0.15 = 0.575` | `/time/is_night`, `/time/night_depth` |
 | Amplitude smoothing | one-pole toward target, `15%` of the gap closed per block (~a few blocks to settle, avoids clicks on sudden changes) | — |
 

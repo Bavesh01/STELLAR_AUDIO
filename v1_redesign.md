@@ -190,11 +190,15 @@ immediately:
 - ⬜ **Stereo width.** Not done — still dead mono (identical signal on
   both channels). The detuned voices are summed before panning, not
   spread across the field.
-- ⬜→(tested, not changed) **Register.** Tested directly via A/B
-  (140–280Hz vs. 300–600Hz, same waveform) — confirmed register
-  placement was *not* the source of the "electronic" complaint
-  (chorus/stasis was), so the register itself was left at 140–280Hz
-  rather than changed. See `PSYCHOACOUSTICS.md` §7 for the ruling-out.
+- ⬜→(tested twice, not changed) **Register.** First tested via A/B
+  (140–280Hz vs. 300–600Hz, same waveform) while diagnosing the
+  "electronic" complaint — confirmed register placement wasn't the
+  cause (chorus/stasis was), see `PSYCHOACOUSTICS.md` §7. Retested more
+  thoroughly later, independent of that complaint — 4 further
+  candidates (300–600, 600–1200, 200–400, 220–350Hz), informed by real
+  vocal-range and instrument reference points rather than arbitrary —
+  none beat `140–280Hz`. See `CHANGELOG.md`'s 2026-09-02 (2) entry.
+  Kept as-is, now confirmed twice.
 
 **2. Character earned by real data** — same "earned, not decorative"
 principle as the star-pitch pentatonic work (`PSYCHOACOUSTICS.md` §4):

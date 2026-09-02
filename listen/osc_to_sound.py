@@ -460,18 +460,11 @@ MOON_DETUNE_WEIGHTS = [0.5, 1.0, 0.5]
 # just "is quieter." Numerically converged (ratio of measured RMS, 6
 # iterations) to match a plain single voice's loudness.
 MOON_DETUNE_GAIN_CORRECTION = 1.6674
-# Amplitude floor at illumination=0 (true new moon). Was 0.10 — had
-# real, audible presence even at new moon, reported as "can't hear it,
-# or barely." Raised via direct incremental listening (0.10, 0.14,
-# 0.18, 0.22, 0.26 — +0.04 steps, smallest jump that still moved the
-# needle each round) to where new moon read as appropriately
-# quiet-but-present rather than near-silent, without fully erasing the
-# loudness contrast against full moon (new moon still ~65% of full
-# moon's loudness at 0.26, down from ~39% originally — compressed, not
-# flattened). Re-verified in the actual full mix (real clouds + real
-# star grains through the same shared tanh limiter, not just the moon
-# voice isolated) before landing on this value.
-MOON_AMPLITUDE_FLOOR = 0.26
+# Amplitude floor at illumination=0 (true new moon). Was 0.10, raised
+# to 0.26, then 0.30 — still audibility-limited at 0.26 ("struggling to
+# hear it"). See CHANGELOG.md for the full incremental-listening trail
+# behind both rounds.
+MOON_AMPLITUDE_FLOOR = 0.30
 
 
 class AudioEngine:

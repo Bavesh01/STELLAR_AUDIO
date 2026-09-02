@@ -315,6 +315,10 @@ actual `AudioEngine` class, not reimplemented) — RMS held within ~3%
 of the isolated numbers at a representative moderate cloud/star level,
 confirming the floor choice generalizes rather than assuming it would.
 
+*Update:* still under-audible at `0.26` on further listening — raised
+again to `0.30`. Reasoning unchanged from above; see `CHANGELOG.md` for
+that round's specifics.
+
 ## 11. Why the demo's moon phase became a static cycle, not a sweep
 
 `demo_sender.py`'s moon illumination originally swept continuously via
