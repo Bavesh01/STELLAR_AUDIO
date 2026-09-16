@@ -1,10 +1,15 @@
 # Things to explore, improve: (Aug 6 2026)
 
-> **v1 status (2026-08-07):** the three "Information to sonify" items and
-> "Live toggles" are implemented — see `v1_redesign.md` for the plan,
-> `CHANGELOG.md` for exactly what changed, and `SCIENCE.md` for the
-> models/equations/sources behind the new numbers. Notes on each item
-> below.
+> **v1 status (2026-09-04):** scope locked. Stellar density, cloud
+> cover, and the moon's illumination/timbre are all demo-ready as of
+> this date — user's own call. **One item remains before v1 is
+> actually done: waxing vs. waning needs to be audibly distinct**
+> (item 3 below). Everything else that's been discussed since (moon
+> chord/composition, altitude sonification, ensemble analysis,
+> specific stars/planets, Max wiring) is explicitly deferred past v1 —
+> see each item's notes for where. See `v1_redesign.md` for the
+> original plan, `CHANGELOG.md` for exactly what changed, and
+> `SCIENCE.md` for the models/equations/sources behind the numbers.
 
 ## Information to sonify
 1. **(NEW) Stellar density:** How bright does the sky feel? Is it just a few dim stars in the sky or a celestial ocean full of sparkles. Can we do it based on location, and can it be implicitly affected by light pollution?
@@ -95,6 +100,21 @@
    transcription — see `PSYCHOACOUSTICS.md` §10's third bullet),
    deliberately parked as its own larger, not-yet-scoped design
    question rather than folded into this pass.
+
+   **Declared the final v1 task (2026-09-04).** Everything else —
+   stellar density, cloud cover, the moon's timbre/register/floor — is
+   demo-ready; user's own call. Waxing/waning is what's left before v1
+   is actually closed out. Live candidates discussed so far, cheapest
+   to most involved: detune-rate-by-direction (rejected by the user's
+   own reasoning — the drift is deliberately organic/near-random
+   already, so its rate isn't a reliable place to hang meaning),
+   overtone-mix brightening (cheap, reuses an existing parameter),
+   pitch-drift direction (strongest candidate — rising while waxing /
+   falling while waning, leaning on the same intuition as a Doppler
+   shift: rising pitch reads as "approaching/growing," which
+   structurally matches what waxing actually is). The "new moon as
+   calendar event" reframe above stays explicitly deferred past v1,
+   not folded into this task.
 
    **Bigger open question, explicitly parked for real composition/
    production judgement rather than solved solo here: should the moon

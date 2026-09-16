@@ -218,6 +218,7 @@ def bortle_keyboard_listener():
 threading.Thread(target=bortle_keyboard_listener, daemon=True).start()
 
 t0 = time.time()
+last_printed_segment = None  # forces a print on the very first tick too
 try:
     while True:
         t = time.time() - t0
@@ -229,6 +230,20 @@ try:
         segment_i = int((t % MOON_PHASE_CYCLE_TOTAL_S) // MOON_PHASE_HOLD_S)
         illumination, phase_name = MOON_PHASE_CYCLE[segment_i]
         above_horizon = 1
+
+        # Flag which phase is currently playing — useful for both
+        # debugging (confirming the schedule/values are actually
+        # correct) and demoing (telling a listener "we're in X now"
+        # without counting seconds). Event-driven, not printed every
+        # tick — only fires on an actual segment change.
+        if segment_i != last_printed_segment:
+            phase_preview = sm.moon_phase_info(phase_name)
+            remaining = MOON_PHASE_HOLD_S - (t % MOON_PHASE_CYCLE_TOTAL_S) % MOON_PHASE_HOLD_S
+            print(f"[moon] Now playing: {phase_name} "
+                  f"(illumination={illumination:.2f}, "
+                  f"phase_index={phase_preview['phase_index']}, "
+                  f"waxing={phase_preview['waxing']}) — holds ~{remaining:.0f}s")
+            last_printed_segment = segment_i
         phase = sm.moon_phase_info(phase_name)
         moon_client.send_message("/moon/illumination", illumination)
         moon_client.send_message("/moon/above_horizon", above_horizon)

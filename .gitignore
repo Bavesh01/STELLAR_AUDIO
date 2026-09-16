@@ -4,3 +4,4 @@ __pycache__/
 .DS_Store
 .env
 data/skyfield_cache/
+DEMO_PREP.md

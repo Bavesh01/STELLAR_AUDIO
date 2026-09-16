@@ -63,6 +63,11 @@ sparse/rare near light-polluted — a heavily light-polluted default
 location like Boston will sound noticeably sparse). Ctrl+C either one
 to stop.
 
+`demo_sender.py` prints a `[moon]` line each time the phase changes
+(`Now playing: FIRST_QUARTER (illumination=0.50, ...)`) — useful both
+for confirming the schedule is actually correct and for narrating a
+live demo without counting seconds yourself.
+
 **Teaching/demo aid — hear any Bortle class on demand.** While
 `demo_sender.py` is running in an interactive terminal, press `1`–`9`
 to instantly hear that Bortle class instead of the real `--lat`/`--lon`

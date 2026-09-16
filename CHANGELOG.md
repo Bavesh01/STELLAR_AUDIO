@@ -1,5 +1,15 @@
 # CHANGELOG
 
+## 2026-09-02 (4) — `demo_sender.py`: prints which moon phase is currently playing
+
+Requested as a debugging/demo aid. Prints a `[moon]` line
+(`illumination`, `phase_index`, `waxing`, hold time remaining) once per
+phase transition — event-driven, not spammed every tick. Verified live:
+correct values at all 3 checked transitions over 45s, fired exactly
+once each, no repeats during a hold.
+
+---
+
 ## 2026-09-02 (3) — moon: `MOON_AMPLITUDE_FLOOR` raised again, `0.26 → 0.30`
 
 Follow-up after `(1)`/`(2)`: half and full moon confirmed good, but new
