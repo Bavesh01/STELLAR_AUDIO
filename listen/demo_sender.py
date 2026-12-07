@@ -12,8 +12,11 @@ behind them):
     7400  /moon/*  /clouds/density_perceptual  /time/*
     7401  /stars/darkness
 
-Clouds are faked with an oscillator, deliberately, so there's something
-to hear moving. Moon and stars/darkness are the exceptions:
+Clouds alternate between two fixed, already-perceptual levels (light
+0.25, moderate 0.5) every CLOUD_HOLD_S — replacing a slow sine drift
+that passed through clear sky, where the noise bed is unfiltered,
+bright hiss, and that couldn't be narrated on cue. Moon and
+stars/darkness:
 
 - Moon steps through a static 4-phase cycle (New -> First Quarter ->
   Full -> Last Quarter -> repeat, MOON_PHASE_HOLD_S each) rather than
@@ -32,9 +35,7 @@ This is why this file imports sky_model at all (previously it had no
 project imports, matching osc_to_sound.py's "no API keys or network
 access" philosophy) — both moon_phase_info() and estimate_darkness()
 only do local computation (a lookup table; reading the bundled CSV), so
-no network call or API key is introduced either way. The cloud gamma
-curve is still hardcoded to sky_model.perceived_cloud_cover()'s 0.55
-rather than imported, for the same "no live network dependency" reason.
+no network call or API key is introduced either way.
 
 While running in an interactive terminal, press 1-9 to instantly hear
 that Bortle class instead of the real computed value (teaching/demo
@@ -47,7 +48,6 @@ Usage:
 """
 
 import argparse
-import math
 import os
 import select
 import sys
@@ -67,9 +67,11 @@ STAR_PORT = 7401
 DEMO_LATITUDE = 42.3601
 DEMO_LONGITUDE = -71.0589
 
-# Same curve as sky_model.perceived_cloud_cover() — duplicated here
-# rather than imported, see module docstring.
-CLOUD_PERCEPTUAL_GAMMA = 0.55
+# Clouds: alternate between these /clouds/density_perceptual values
+# (already on the perceptual scale osc_to_sound.py expects), holding
+# each for CLOUD_HOLD_S. Independent of the moon's 4-phase cycle.
+CLOUD_LEVELS_PERCEPTUAL = [0.25, 0.5]   # light, moderate
+CLOUD_HOLD_S = 30.0
 
 # Moon: a discrete 4-phase cycle (New -> First Quarter -> Full -> Last
 # Quarter -> repeat) held static for MOON_PHASE_HOLD_S each, replacing
@@ -164,7 +166,7 @@ star_client = udp_client.SimpleUDPClient("127.0.0.1", STAR_PORT)
 
 print(f"[demo] Sending fake data -> 127.0.0.1:{MOON_PORT} and :{STAR_PORT}. Ctrl+C to stop.")
 print(f"[demo] Darkness fixed at {REAL_DARKNESS} (Bortle ~{sm.bortle_class(REAL_DARKNESS)}) "
-      f"for ({args.lat}, {args.lon}) — clouds oscillate, moon holds through "
+      f"for ({args.lat}, {args.lon}) — clouds alternate 0.25/0.5 every {CLOUD_HOLD_S:.0f}s, moon holds through "
       f"New/First Quarter/Full/Last Quarter ({MOON_PHASE_HOLD_S:.0f}s each), stars fixed.")
 
 
@@ -219,6 +221,7 @@ threading.Thread(target=bortle_keyboard_listener, daemon=True).start()
 
 t0 = time.time()
 last_printed_segment = None  # forces a print on the very first tick too
+last_printed_cloud = None
 try:
     while True:
         t = time.time() - t0
@@ -250,10 +253,13 @@ try:
         moon_client.send_message("/moon/phase_index", phase["phase_index"])
         moon_client.send_message("/moon/waxing", phase["waxing"])
 
-        # Clouds: drifting in and out, sent already perceptually shaped
-        # (osc_to_sound.py only listens for the shaped value now).
-        clouds_density = (math.sin(t / 25.0 + 1.5) + 1) / 2 * 0.6
-        clouds_density_perceptual = clouds_density ** CLOUD_PERCEPTUAL_GAMMA
+        # Clouds: two fixed levels, alternating (see CLOUD_LEVELS_PERCEPTUAL).
+        cloud_i = int(t // CLOUD_HOLD_S) % len(CLOUD_LEVELS_PERCEPTUAL)
+        clouds_density_perceptual = CLOUD_LEVELS_PERCEPTUAL[cloud_i]
+        if cloud_i != last_printed_cloud:
+            print(f"[clouds] Now: {clouds_density_perceptual:.2f} "
+                  f"({'light' if cloud_i == 0 else 'moderate'}) — holds ~{CLOUD_HOLD_S - t % CLOUD_HOLD_S:.0f}s")
+            last_printed_cloud = cloud_i
         moon_client.send_message("/clouds/density_perceptual", clouds_density_perceptual)
 
         # Time: pretend it's always deep night for a lively demo —
