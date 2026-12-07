@@ -1,3 +1,4 @@
+import argparse
 import os
 import requests
 import base64
@@ -5,6 +6,7 @@ import math
 import threading
 import time
 from datetime import datetime
+from zoneinfo import ZoneInfo
 from dotenv import load_dotenv
 from pythonosc import udp_client
 from pythonosc.dispatcher import Dispatcher
@@ -15,7 +17,8 @@ import sky_model as sm
 # ============================================================
 #  STARGAZER — main.py
 #  Fully location-independent star gazing installation.
-#  Location is detected automatically from your IP address.
+#  Location is detected automatically from your IP address,
+#  or set by hand with --lat/--lon (see below).
 #
 #  Time        → updates every 1 second  → port 7400
 #  Stars       → updates every 5 minutes → port 7401
@@ -52,17 +55,65 @@ def get_location():
         lon     = data["lon"]
         city    = data["city"]
         country = data["country"]
-        print(f"[LOCATION] Detected: {city}, {country} ({lat}, {lon})")
-        return {"lat": lat, "lon": lon, "city": city, "country": country}
+        tz      = data.get("timezone")
+        print(f"[LOCATION] Detected: {city}, {country} ({lat}, {lon}) {tz or ''}")
+        return {"lat": lat, "lon": lon, "city": city, "country": country, "tz": tz}
     except Exception as e:
         print(f"[LOCATION] Could not detect location, defaulting to Boston: {e}")
-        return {"lat": 42.3601, "lon": -71.0589, "city": "Boston", "country": "US"}
+        return {"lat": 42.3601, "lon": -71.0589, "city": "Boston", "country": "US",
+                "tz": "America/New_York"}
+
+# Optional manual location (e.g. to hear a dark-sky site in a demo):
+#   python "Python Files/Main.py" grandcanyon         <- a preset below
+#   python "Python Files/Main.py" --lat 36.05 --lon -112.14 --name "Somewhere"
+# With neither, location is detected from your IP as before.
+#
+# The timezone matters: AstronomyAPI reads the time we send as local time
+# AT THE SITE, and /time/* (night gating) should be the site's night too.
+# Sending this machine's clock for a remote site put the Grand Canyon moon
+# 23 degrees off on 2026-12-06 (see CHANGELOG).
+PLACES = {
+    "grandcanyon": (36.0544, -112.1401, "Grand Canyon (South Rim), AZ", "America/Phoenix"),
+    "bryce":       (37.5930, -112.1871, "Bryce Canyon, UT",             "America/Denver"),
+    "boston":      (42.3601,  -71.0589, "Boston, MA",                   "America/New_York"),
+}
+parser = argparse.ArgumentParser(description="STELLAR AUDIO live data sender")
+parser.add_argument("place", nargs="?", choices=PLACES,
+                    help="preset location (instead of --lat/--lon)")
+parser.add_argument("--lat", type=float, help="latitude in degrees (needs --lon)")
+parser.add_argument("--lon", type=float, help="longitude in degrees (needs --lat)")
+parser.add_argument("--name", default="Custom location",
+                    help="label printed for a manual location")
+parser.add_argument("--tz", help="IANA timezone of a --lat/--lon location, "
+                    "e.g. America/Phoenix (default: this computer's)")
+args = parser.parse_args()
+if (args.lat is None) != (args.lon is None):
+    parser.error("--lat and --lon must be given together")
+if args.place and args.lat is not None:
+    parser.error("give a preset place or --lat/--lon, not both")
+if args.place:
+    args.lat, args.lon, args.name, args.tz = PLACES[args.place]
 
 # Detect location once at startup
-LOCATION  = get_location()
+if args.lat is not None:
+    LOCATION = {"lat": args.lat, "lon": args.lon, "city": args.name, "country": "",
+                "tz": args.tz}
+    print(f"[LOCATION] Manual: {args.name} ({args.lat}, {args.lon}) {args.tz or ''}")
+else:
+    LOCATION = get_location()
 LATITUDE  = LOCATION["lat"]
 LONGITUDE = LOCATION["lon"]
 CITY      = LOCATION["city"]
+try:
+    SITE_TZ = ZoneInfo(LOCATION["tz"]) if LOCATION.get("tz") else None
+except Exception:
+    print(f"[LOCATION] Unknown timezone {LOCATION['tz']!r}; using this computer's clock")
+    SITE_TZ = None
+
+def site_now():
+    """Current wall-clock time at the sky location (this computer's
+    clock if the site's timezone is unknown)."""
+    return datetime.now(SITE_TZ) if SITE_TZ else datetime.now()
 
 # Darkness (light-pollution proxy, see sky_model.estimate_darkness) is
 # a function of location only, so it's computed once here rather than
@@ -88,14 +139,15 @@ HAS_REAL_DATA = False
 # ============================================================
 def run_moon():
     try:
-        date = datetime.now().strftime("%Y-%m-%d")
+        now  = site_now()
+        date = now.strftime("%Y-%m-%d")
         credentials = base64.b64encode(f"{APP_ID}:{APP_SECRET}".encode()).decode()
         headers = {"Authorization": f"Basic {credentials}"}
         url = "https://api.astronomyapi.com/api/v2/bodies/positions"
         params = {
             "latitude": LATITUDE, "longitude": LONGITUDE,
             "elevation": 0, "from_date": date, "to_date": date,
-            "time": datetime.now().strftime("%H:%M:%S")
+            "time": now.strftime("%H:%M:%S")
         }
         data = requests.get(url, headers=headers, params=params).json()
 
@@ -256,7 +308,7 @@ def run_wind():
 # ============================================================
 def run_time():
     try:
-        now         = datetime.now()
+        now         = site_now()
         hour        = now.hour
         minute      = now.minute
         second      = now.second
@@ -292,7 +344,7 @@ def run_time():
 # ============================================================
 def run_sky():
     try:
-        now          = datetime.now()
+        now          = site_now()
         time_decimal = now.hour + now.minute / 60.0
 
         url = "https://api.openweathermap.org/data/2.5/weather"
