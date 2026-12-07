@@ -41,7 +41,6 @@
       "Bash(python3 -m py_compile \"Python Files/Main.py\" \"Python Files/stargazer.py\" \"Python Files/sky_model.py\" \"listen/osc_to_sound.py\")",
       "Bash(mkdir -p data/skyfield_cache)",
       "Bash(mv -v de421.bsp hip_main.dat data/skyfield_cache/)",
-      "Bash(mv -v *.all *.preds data/skyfield_cache/)",
       "Bash(python3 -m py_compile \"listen/osc_to_sound.py\" \"listen/demo_sender.py\")",
       "Bash(python3 -m py_compile \"listen/osc_to_sound.py\" \"listen/demo_sender.py\" \"Python Files/Main.py\" \"Python Files/stargazer.py\" \"Python Files/sky_model.py\")",
       "Bash(pactl list *)",
