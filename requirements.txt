@@ -1,6 +1,7 @@
-requests
-python-osc
-skyfield
-pandas
-astropy
-python-dotenv
+requests==2.34.2
+python-osc==1.10.2
+skyfield==1.54
+pandas==3.0.5
+astropy==8.0.1
+python-dotenv==1.2.2
+numpy==2.4.6
