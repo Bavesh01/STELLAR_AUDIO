@@ -94,7 +94,7 @@ def _density_curve(darkness: float) -> float:
 # ============================================================
 #  Star pitch — consonance earned by density, not applied uniformly
 # ============================================================
-# See PSYCHOACOUSTICS.md for the full design rationale. Short version:
+# See SOUND_DESIGN.md for the full design rationale. Short version:
 # random overlapping frequencies only risk audible dissonance where
 # grains actually overlap — which, by construction above, only happens
 # as density rises (a light-polluted sky's blips are ~2.5s apart, too
@@ -112,7 +112,7 @@ STAR_SCALE_MAX_HZ = 900.0
 # Major pentatonic degrees (root, +2, +4, +7, +9 semitones) — the major
 # scale with its two dissonance-prone degrees (4th, 7th) removed, so
 # *any* two notes drawn from it combine consonantly. See
-# PSYCHOACOUSTICS.md for why this specific scale.
+# SOUND_DESIGN.md for why this specific scale.
 STAR_SCALE_SEMITONE_STEPS = [0, 2, 4, 7, 9]
 
 
@@ -161,6 +161,9 @@ class State:
 
     moon_illumination: float = 0.3
     moon_above_horizon: int = 0
+    # 1 = waxing, 0 = waning (sky_model.moon_phase_info). Read by the
+    # direction overlay (MOON_THIRD_*).
+    moon_waxing: int = 1
 
     # Sent by Main.py/stargazer.py's v1 cloud-perceptual shaping
     # (sky_model.perceived_cloud_cover). Both real entry points and
@@ -223,6 +226,8 @@ def handle_moon(address, *args):
             STATE.moon_illumination = float(args[0])
         elif leaf == "above_horizon":
             STATE.moon_above_horizon = int(args[0])
+        elif leaf == "waxing":
+            STATE.moon_waxing = int(args[0])
 
 
 def handle_clouds(address, *args):
@@ -433,7 +438,7 @@ class Grain:
 # ============================================================
 #  Moon voice — detuned/chorused, register-independent beat
 # ============================================================
-# See PSYCHOACOUSTICS.md for the full design journey. Short version: a
+# See SOUND_DESIGN.md for the full design journey. Short version: a
 # single bare sine + phase-locked octave overtone read as "electronic"
 # regardless of register — confirmed by A/B: shifting the whole
 # 140-280Hz range up didn't change the complaint. Fixed by chorusing —
@@ -466,10 +471,231 @@ MOON_DETUNE_GAIN_CORRECTION = 1.6674
 # behind both rounds.
 MOON_AMPLITUDE_FLOOR = 0.30
 
+# Waxing/waning overlay — "faint major vs. minor third" (SOUND_DESIGN.md
+# Part III). A separate faint voice a third above the moon, two octaves
+# up so it clears the moon (<=560Hz incl. overtone) and mostly the stars
+# (350-900Hz): moon x5 = major third (waxing), moon x4.8 = minor third
+# (waning). Shimmered, breathing, heard only through a soft reverb. The
+# moon voice itself is untouched; the overlay scales with the moon's
+# amplitude, so it follows moon mute / below-horizon silence.
+MOON_THIRD_OVERLAY_ENABLED = True
+MOON_THIRD_RATIO_WAXING = 5.0    # 2 octaves + major third (5:4)
+MOON_THIRD_RATIO_WANING = 4.8    # 2 octaves + minor third (6:5)
+MOON_THIRD_LEVEL = 0.15          # relative to the moon's amplitude (~-16dB)
+# Periodic breathing so the third isn't a constant presence: raised-
+# cosine fade in, hold, fade out, then silence for the rest of the cycle.
+MOON_THIRD_FADE_IN_S = 3.5
+MOON_THIRD_HOLD_S = 1.0
+MOON_THIRD_FADE_OUT_S = 3.5
+MOON_THIRD_CYCLE_S = 14.0        # so 6s of silence per cycle
+# Silent while the moon *looks* new or full (direction is meaningless
+# there, and those nights are reserved for landmark motifs): +-1.5 days
+# of the ~12.2deg/day elongation, then back to full strength by +-2.5
+# days. Illumination = (1 - cos(elongation)) / 2.
+MOON_THIRD_SILENT_BELOW = 0.0253  # ~1.5 days from new
+MOON_THIRD_FULL_FROM = 0.0691     # ~2.5 days from new
+MOON_THIRD_FULL_UNTIL = 0.9309    # ~2.5 days from full
+MOON_THIRD_SILENT_ABOVE = 0.9747  # ~1.5 days from full
+# Shimmer: the moon's fixed-Hz detune is ~0.7 cents at 1kHz — glassy,
+# near-pure. Instead, 5 voices a few cents apart (uneven, so no single
+# regular beat), each drifting slowly on its own period. On its own
+# this beat faster (2-9Hz); the reverb below is what smooths it.
+MOON_THIRD_SHIMMER_CENTS = [-7.0, -3.0, 0.0, 4.0, 8.0]
+MOON_THIRD_SHIMMER_DRIFT_CENTS = [2.0, 1.5, 0.0, 1.5, 2.0]
+MOON_THIRD_SHIMMER_PERIOD_S = [7.0, 13.0, 1.0, 17.0, 19.0]
+MOON_THIRD_SHIMMER_WEIGHTS = [0.6, 0.8, 1.0, 0.8, 0.6]
+# Distance: a soft mono reverb on the overlay only (the moon stays dry).
+# Summing many delayed copies smooths the overlay's chorus beating into
+# a haze and blurs its fades, without touching pitch, so the third's
+# major/minor quality survives. (Widening the chorus instead was
+# measured first: it only made the beating faster, not smoother.)
+MOON_THIRD_REVERB_RT60_S = 2.5   # time for the tail to fall 60dB
+MOON_THIRD_REVERB_PREDELAY_S = 0.03
+MOON_THIRD_REVERB_WET = 1.0      # reverb only: any dry+wet mix comb-filters a steady tone
+# RMS-matched (12s envelope) to the 3-voice+reverb version at 50%, then
+# -3dB, then -4dB more by ear (2026-12-06): peaks ~36dB under the moon.
+MOON_THIRD_REVERB_GAIN = 0.5757
+
+
+def _third_envelope(t_s: np.ndarray) -> np.ndarray:
+    """0..1 breathing envelope for the direction overlay at times t_s."""
+    c = np.mod(t_s, MOON_THIRD_CYCLE_S)
+    up_end = MOON_THIRD_FADE_IN_S
+    hold_end = up_end + MOON_THIRD_HOLD_S
+    down_end = hold_end + MOON_THIRD_FADE_OUT_S
+    env = np.zeros_like(c)
+    up = c < up_end
+    env[up] = 0.5 - 0.5 * np.cos(np.pi * c[up] / MOON_THIRD_FADE_IN_S)
+    env[(c >= up_end) & (c < hold_end)] = 1.0
+    down = (c >= hold_end) & (c < down_end)
+    env[down] = 0.5 + 0.5 * np.cos(np.pi * (c[down] - hold_end) / MOON_THIRD_FADE_OUT_S)
+    return env
+
+
+def _third_phase_gate(illumination: float) -> float:
+    """0 near new/full moon, 1 in between, raised-cosine edges."""
+    def ramp(x):
+        x = min(1.0, max(0.0, x))
+        return 0.5 - 0.5 * math.cos(math.pi * x)
+    up = ramp((illumination - MOON_THIRD_SILENT_BELOW) / (MOON_THIRD_FULL_FROM - MOON_THIRD_SILENT_BELOW))
+    down = ramp((MOON_THIRD_SILENT_ABOVE - illumination) / (MOON_THIRD_SILENT_ABOVE - MOON_THIRD_FULL_UNTIL))
+    return up * down
+
+
+class _PartitionedReverb:
+    """Mono convolution reverb, uniformly partitioned to the engine's
+    block size so each block costs one FFT pair plus a multiply-add."""
+
+    def __init__(self, block: int, rt60_s: float, predelay_s: float, seed: int = 7):
+        rng = np.random.default_rng(seed)  # fixed, so renders repeat
+        n_ir = int((rt60_s + predelay_s) * SAMPLE_RATE)
+        tt = np.arange(n_ir) / SAMPLE_RATE
+        ir = rng.standard_normal(n_ir) * np.exp(-6.91 * (tt - predelay_s) / rt60_s)
+        ir[tt < predelay_s] = 0.0
+        # Raw decaying noise has a ragged frequency response (measured
+        # ~40dB of peaks/notches over 650-1450Hz), which played the
+        # waxing and waning thirds at accidentally different levels
+        # (6-11dB apart). Iteratively flatten the magnitude response
+        # (keep phase, re-impose predelay); 8 rounds -> ~0.3dB typical.
+        n_fft = 1 << int(np.ceil(np.log2(2 * n_ir)))
+        for _ in range(8):
+            spec = np.fft.rfft(ir, n_fft)
+            ir = np.fft.irfft(spec / np.maximum(np.abs(spec), 1e-12), n_fft)[:n_ir]
+            ir[tt < predelay_s] = 0.0
+        ir /= np.sqrt(np.sum(ir ** 2))  # unit energy: steady tone keeps ~its level
+        self.block = block
+        n_parts = -(-n_ir // block)
+        ir = np.pad(ir, (0, n_parts * block - n_ir)).reshape(n_parts, block)
+        self.ir_spectra = np.fft.rfft(ir, n=2 * block, axis=1)
+        self.input_spectra = np.zeros_like(self.ir_spectra)  # frequency-domain delay line
+        self.prev_block = np.zeros(block)
+
+    def process(self, x: np.ndarray) -> np.ndarray:
+        if len(x) != self.block:
+            raise ValueError("reverb expects exactly one engine block")
+        self.input_spectra = np.roll(self.input_spectra, 1, axis=0)
+        self.input_spectra[0] = np.fft.rfft(np.concatenate([self.prev_block, x]))
+        self.prev_block = x.copy()
+        y = np.fft.irfft(np.sum(self.input_spectra * self.ir_spectra, axis=0))
+        return y[self.block:]
+
+
+# ============================================================
+#  New/full moon landmark motifs
+# ============================================================
+# Short note figures marking the nights the moon looks new or full —
+# the same windows where the thirds overlay is silent. Calendar
+# landmarks, so they play regardless of the horizon (a new moon is
+# never up at night; it still marks the start of the lunar month).
+# Fixed pitches: full moon (280Hz) is exactly an octave above new moon
+# (140Hz), so both build on MOON_MOTIF_ROOT_HZ, the moon's pitch class
+# in the overlay's register (free while the overlay is silent).
+#   Full: "magical" — rising root/major third/fifth, unfolding (gaps
+#     widen), each note shimmered like the overlay, faint octave
+#     sparkle, mostly reverb.
+#   New: "grungy" — falling fifth an octave lower (840 -> 560Hz),
+#     saw-like, saturated, +-7Hz roughness, gritty attack, low-passed,
+#     drier.
+MOON_MOTIF_ENABLED = True
+MOON_MOTIF_ROOT_HZ = 1120.0
+MOON_MOTIF_FIRST_DELAY_S = 2.0   # after entering a new/full window
+MOON_MOTIF_REPEAT_S = 15.0
+# Each calibrated so the motif's first 1.5s come out at -26dB RMS in the
+# engine's output (sketch level, by ear 2026-12-06); see CHANGELOG.
+MOON_MOTIF_FULL_GAIN = 0.04391
+MOON_MOTIF_NEW_GAIN = 0.04120
+
+
+def _motif_lowpass(x: np.ndarray, fc: float) -> np.ndarray:
+    X = np.fft.rfft(x)
+    f = np.fft.rfftfreq(len(x), 1 / SAMPLE_RATE)
+    return np.fft.irfft(X / (1 + (f / fc) ** 2), len(x))
+
+
+def _motif_magical_note(f: float, dur: float = 4.0) -> np.ndarray:
+    t = np.arange(int(dur * SAMPLE_RATE)) / SAMPLE_RATE
+    env = (1 - np.exp(-t / 0.06)) * np.exp(-t / 2.2)
+    x = np.zeros_like(t)
+    for c, w, ph in zip([-7, -3, 0, 4, 8], [0.6, 0.8, 1.0, 0.8, 0.6], [0, 1.3, 2.9, 4.1, 5.6]):
+        fc = f * 2 ** (c / 1200)
+        x += w * (np.sin(2 * np.pi * fc * t + ph)
+                  + 0.12 * np.sin(2 * np.pi * 2 * fc * t + ph) * np.exp(-t / 0.9))
+    return x * env
+
+
+def _motif_grungy_note(f: float, rng, dur: float = 3.0) -> np.ndarray:
+    t = np.arange(int(dur * SAMPLE_RATE)) / SAMPLE_RATE
+    env = (1 - np.exp(-t / 0.03)) * np.exp(-t / 1.4)
+    x = np.zeros_like(t)
+    for d in (-7.0, 7.0):                      # +-7Hz copies -> ~14Hz roughness
+        for k in range(1, 9):
+            x += np.sin(2 * np.pi * k * (f + d) * t) / k   # saw-like
+    x = np.tanh(3.0 * x / np.abs(x).max())     # saturation
+    x += 0.15 * rng.standard_normal(len(t)) * np.exp(-t / 0.25)  # grit
+    return _motif_lowpass(x, 1800.0) * env
+
+
+def _build_motif(kind: str) -> np.ndarray:
+    """Render one motif (dry figure + flattened reverb) once, at startup."""
+    root = MOON_MOTIF_ROOT_HZ
+    if kind == "full":
+        notes, wet_mix = [(0.0, root), (0.55, root * 5 / 4), (1.25, root * 3 / 2)], 0.8
+        make = _motif_magical_note
+    else:
+        rng = np.random.default_rng(11)  # own stream: never disturbs the stars'
+        notes, wet_mix = [(0.0, root * 3 / 4), (0.8, root / 2)], 0.4
+        make = lambda f: _motif_grungy_note(f, rng)
+    n = int((max(o for o, _ in notes) + 4.0) * SAMPLE_RATE)
+    dry = np.zeros(n)
+
+    def add(figure, maker, scale=1.0):
+        for o, f in figure:
+            y = maker(f)
+            i = int(o * SAMPLE_RATE)
+            L = min(len(y), n - i)
+            dry[i:i + L] += scale * y[:L]
+
+    add(notes, make)
+    if kind == "full":  # faint octave sparkle
+        add([(o, f * 2) for o, f in notes], _motif_magical_note, 0.18)
+    dry /= np.abs(dry).max()
+    total = int(np.ceil((n + 3 * SAMPLE_RATE) / BLOCK_SIZE)) * BLOCK_SIZE
+    pad = np.zeros(total)
+    pad[:n] = dry
+    rv = _PartitionedReverb(BLOCK_SIZE, MOON_THIRD_REVERB_RT60_S, MOON_THIRD_REVERB_PREDELAY_S)
+    wet = np.concatenate([rv.process(pad[i:i + BLOCK_SIZE]) for i in range(0, total, BLOCK_SIZE)])
+    wet *= np.sqrt(np.mean(pad ** 2)) / np.sqrt(np.mean(wet ** 2))  # equal energy before mixing
+    out = (1 - wet_mix) * pad + wet_mix * wet
+    return out / np.sqrt(np.mean(out[: int(1.5 * SAMPLE_RATE)] ** 2))  # unit RMS, first 1.5s
+
+
+def _moon_motif_window(illumination: float):
+    if illumination < MOON_THIRD_SILENT_BELOW:
+        return "new"
+    if illumination > MOON_THIRD_SILENT_ABOVE:
+        return "full"
+    return None
+
 
 class AudioEngine:
     def __init__(self):
         self.moon_voice_phases = [0.0, 0.0, 0.0]  # one running phase per detuned voice
+        # direction overlay (experimental); spread start phases so the
+        # shimmer voices don't all start in step
+        self.third_voice_phases = [0.0, 1.3, 2.9, 4.1, 5.6]
+        self.third_gate = 0.0  # smoothed _third_phase_gate
+        # Landmark motifs: built once; playing voices are [buffer, position].
+        self.motif_buffers = (
+            {"full": _build_motif("full") * MOON_MOTIF_FULL_GAIN,
+             "new": _build_motif("new") * MOON_MOTIF_NEW_GAIN}
+            if MOON_MOTIF_ENABLED else {}
+        )
+        self.motif_window = None
+        self.motif_next_t = 0.0
+        self.motif_voices = []
+        self.third_reverb = _PartitionedReverb(
+            BLOCK_SIZE, MOON_THIRD_REVERB_RT60_S, MOON_THIRD_REVERB_PREDELAY_S
+        )
         self.moon_drift_tt = 0.0  # separate clock driving the detune-drift LFOs
         self.moon_amp = 0.0
         self.noise_amp = 0.0
@@ -484,6 +710,7 @@ class AudioEngine:
         with STATE.lock:
             illumination = STATE.moon_illumination
             above_horizon = STATE.moon_above_horizon
+            waxing = STATE.moon_waxing
             clouds_perceptual = STATE.clouds_density_perceptual
             darkness = STATE.stars_darkness
             night_depth = STATE.time_night_depth
@@ -519,6 +746,34 @@ class AudioEngine:
                 self.moon_voice_phases[v] + 2 * math.pi * freq * dt_block
             ) % (2 * math.pi)
         moon_wave = (moon_wave / moon_weight_sum) * self.moon_amp * MOON_DETUNE_GAIN_CORRECTION
+
+        # --- Moon direction overlay (see MOON_THIRD_*) ---
+        if MOON_THIRD_OVERLAY_ENABLED:
+            # smoothed so a phase jump (e.g. demo mode) fades, never clicks
+            self.third_gate += (_third_phase_gate(illumination) - self.third_gate) * 0.05
+            ratio = MOON_THIRD_RATIO_WAXING if waxing else MOON_THIRD_RATIO_WANING
+            third_wave = np.zeros(n)
+            for v in range(len(MOON_THIRD_SHIMMER_CENTS)):
+                cents = MOON_THIRD_SHIMMER_CENTS[v] + MOON_THIRD_SHIMMER_DRIFT_CENTS[v] * math.sin(
+                    2 * math.pi * self.moon_drift_tt / MOON_THIRD_SHIMMER_PERIOD_S[v]
+                )
+                freq = moon_base_freq * ratio * 2 ** (cents / 1200.0)
+                third_wave += MOON_THIRD_SHIMMER_WEIGHTS[v] * np.sin(
+                    self.third_voice_phases[v] + 2 * math.pi * freq * t
+                )
+                self.third_voice_phases[v] = (
+                    self.third_voice_phases[v] + 2 * math.pi * freq * dt_block
+                ) % (2 * math.pi)
+            # self._t was already advanced past this block, so step back
+            # to the block's first sample for the envelope clock.
+            env = _third_envelope(self._t - dt_block + t)
+            third_dry = (third_wave / sum(MOON_THIRD_SHIMMER_WEIGHTS)) * env * self.third_gate * self.moon_amp * (
+                MOON_DETUNE_GAIN_CORRECTION * MOON_THIRD_LEVEL
+            )
+            third_wet = self.third_reverb.process(third_dry)
+            moon_wave = moon_wave + MOON_THIRD_REVERB_GAIN * (
+                (1.0 - MOON_THIRD_REVERB_WET) * third_dry + MOON_THIRD_REVERB_WET * third_wet
+            )
         self.moon_drift_tt += dt_block
 
         # --- Clouds: filtered noise bed ---
@@ -569,7 +824,7 @@ class AudioEngine:
                 freq_raw = float(np.random.uniform(350.0, 900.0))
                 # Quantization strength = density: consonance is earned
                 # by density, not applied unconditionally — see
-                # PSYCHOACOUSTICS.md.
+                # SOUND_DESIGN.md.
                 freq = _quantize_toward_scale(freq_raw, strength=density)
                 pan = float(np.random.uniform(-1.0, 1.0))
                 self.grains.append(Grain(freq=freq, pan=pan, tau=0.18, life=0.5))
@@ -595,6 +850,29 @@ class AudioEngine:
             # decay tail leak through.
             star_l[:] = 0.0
             star_r[:] = 0.0
+
+        # --- New/full landmark motifs (see MOON_MOTIF_*) ---
+        if MOON_MOTIF_ENABLED:
+            window = _moon_motif_window(illumination)
+            if window != self.motif_window:
+                self.motif_window = window
+                self.motif_next_t = self._t + MOON_MOTIF_FIRST_DELAY_S
+            if window is not None and self._t >= self.motif_next_t:
+                self.motif_voices.append([self.motif_buffers[window], 0])
+                self.motif_next_t += MOON_MOTIF_REPEAT_S
+            motif_wave = np.zeros(n)
+            still_playing = []
+            for voice in self.motif_voices:  # a started motif always finishes
+                buf, pos = voice
+                L = min(n, len(buf) - pos)
+                motif_wave[:L] += buf[pos:pos + L]
+                voice[1] = pos + L
+                if voice[1] < len(buf):
+                    still_playing.append(voice)
+            self.motif_voices = still_playing
+            if mute_moon:
+                motif_wave[:] = 0.0
+            moon_wave = moon_wave + motif_wave
 
         left = moon_wave + noise_l + star_l
         right = moon_wave + noise_r + star_r
