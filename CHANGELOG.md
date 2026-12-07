@@ -1,5 +1,182 @@
 # CHANGELOG
 
+## 2026-12-06 — new/full landmark motifs
+
+`osc_to_sound.py`: `MOON_MOTIF_*`, **enabled**. Windows reuse the
+overlay's silence thresholds (<0.0253 new, >0.9747 full). First onset
+2 s after entering, then every 15 s (user asked for 15 over the
+proposed 30); started motifs finish. Play regardless of
+`above_horizon` (user's call for new moon; same rule applied to full);
+silenced by `mute_moon`. Pre-rendered at startup (+~1.46 s), grungy
+noise from its own `default_rng(11)` so the stars' random stream is
+untouched.
+
+Sketches (moon via `AudioEngine`, overlay on/gated silent, clouds +
+stars muted, motif added post-limiter, both RMS-matched at -26 dB over
+first 1.5 s):
+1. Plain bell-ish notes, root 1120 Hz; full 1120/1400/1680 rising at
+   0/0.45/0.9 s, new 1680→1120 at 0/0.7 s. First render came out
+   ~32 dB under the moon — raised to -26 dB before playing. Full: "like
+   a fairy tale washing machine"; asked full "more magical", new "more
+   grungy".
+2. Full: gaps 0/0.55/1.25 s, 5-voice cents shimmer, 60 ms attack,
+   2.2 s decay, octave sparkle 0.18×, wet 0.8. New: 840→560 Hz at
+   0/0.8 s, 8-harmonic saw ×2 at ±7 Hz, tanh(3x), attack noise 0.15,
+   1800 Hz low-pass, 1.4 s decay, wet 0.4. Centroids 1392 / 770 Hz.
+   "I like it!!"
+
+Engine: gains calibrated through the limiter (3 iterations) to
+0.04391 (full) / 0.04120 (new) → -26.00 dB each; waveform correlation
+with sketch 0.958 / 0.989 (limiter now applies). Disabled output
+sample-identical to the previous engine at 0/50/100% with clouds +
+stars. Demo-cycle onsets 2.04, 17.04, 42.05, 57.05 s; none in
+quarters. New-moon motif plays below horizon; `m` → peak 0.
+1.08 ms/block. Full mix (darkness 0.0209, clouds 0.25): "I think its
+good. A bit fully populated now…"
+
+## 2026-12-06 — demo clouds: two fixed levels
+
+`demo_sender.py`: clouds alternate `0.25` / `0.5` perceptual every 30 s
+(`CLOUD_LEVELS_PERCEPTUAL`, `CLOUD_HOLD_S`), printing a `[clouds]` line
+on each switch. Replaces the sine drift (perceptual 0–0.755, 157 s
+period, ~11 s/cycle in the unfiltered-hiss zone below 0.067).
+`CLOUD_PERCEPTUAL_GAMMA` and the `math` import removed (unused).
+Checked: OSC capture received 0.25 at start; schedule switches at
+30/60/90 s.
+
+## 2026-12-06 — waxing/waning overlay (faint major/minor third)
+
+`osc_to_sound.py`: new `MOON_THIRD_*` overlay, **enabled**; handles
+`/moon/waxing` (`State.moon_waxing`). Moon voice untouched — with the
+overlay disabled, output is sample-identical to the previous commit
+(checked every render). All candidates at half moon (210 Hz), clouds +
+stars muted, rendered through `AudioEngine`, played via `paplay` with
+3 s gaps; waxing/waning clips RMS-matched (≤0.06 dB).
+
+1. Steady third, ×5 / ×4.8, moon's 3-voice fixed-Hz chorus, level
+   `0.15×` moon (~-16 dB). "Not super pleasant to listen to."
+2. + breathing envelope 3/2/3 s, 12 s cycle. Direction identified;
+   "too distinct and not mellow or ethereal enough."
+3. 5-voice cents shimmer (dry) — measured, not played: hold-segment
+   envelope swing 30–47 dB vs 15 dB (heard), flutter unchanged
+   (std/mean 0.42–0.50), beating faster. Swept 4 spreads; none smoother.
+   Reverted.
+4. Mono partitioned convolution reverb (numpy, no scipy; matches
+   direct convolution to 2e-15; 1.15 ms/block = 5% real time). Raw
+   noise IR: 650–1450 Hz response ripple std 5.5 dB (range ~50 dB) →
+   waxing/waning 6–11 dB apart. 8× magnitude flattening → ripple std
+   0.3 dB, still 4.7 dB apart due to dry/wet comb filtering → wet-only:
+   ≤0.33 dB across 15–85% illumination. Flutter 0.42 → 0.40 (reverb
+   too short-memory for ~1 Hz beating). Gain 0.9856 (RMS-matched to 2).
+   Played; no verdict.
+5. Shimmer (3, re-added) + reverb (4), then -3 dB and envelope
+   4.5/1.5/4.5 s, 14 s cycle. Fast (2–12 Hz) share of waver: 4% (4)
+   → 65%. Waxing/waning ≤0.07 dB. "Very atmospheric."
+6. -2 dB more (no verdict), then -2 dB more with envelope
+   3.5/1/3.5 s, 14 s cycle (6 s silence). "I love it!" Locked:
+   `MOON_THIRD_REVERB_GAIN = 0.5757`; locked engine matches the
+   approved clip within 1 LSB.
+
+New/full silence gate (`_third_phase_gate`): silent below 0.0253 /
+above 0.9747 illumination (±1.5 days at 12.19°/day elongation), full
+from 0.0691 / to 0.9309 (±2.5 days), raised cosine; smoothed 5%/block.
+Verified: -240 dB at 0/2/98/100%, ~-41 dB in range; half→full jump
+fades to -71 dB without a click. Full mix (darkness 0.8, clouds 0.25,
+seeded): overlay changes mix RMS by +0.004 dB, peak 0.83 unchanged.
+User: "it isn't easy but I don't mind it."
+
+Side finding (not changed): cloud noise is unfiltered white noise below
+~6.7% perceptual cloud (kernel_len 1) — centroid 11 kHz, 82% energy
+>4 kHz, vs 2.7 kHz / 14% at 0.25.
+
+## 2026-12-06 — Main.py manual location
+
+`Main.py` takes optional `--lat`/`--lon` (both or neither) and
+`--name`, or a preset place name (`grandcanyon`, `bryce`, `boston`);
+skips IP geolocation when given. Darkness for candidate
+contrast sites via `estimate_darkness()`: Bryce Canyon 0.830, Grand
+Canyon South Rim 0.745 (Boston 0.021). Tested `--help` and the
+mismatched-flag error; no live run (user's listener was active).
+Clock fix: AstronomyAPI reads `time` as site-local (reply carried
+`-07:00`), but Main.py sent the machine's Eastern clock — Grand Canyon
+moon altitude came back -61.56° vs Skyfield's true -38.71°. Moon
+request, `/time/*` and sky color now use `site_now()` in the site's
+timezone (presets carry one; IP lookup uses ip-api's `timezone`; `--tz`
+for manual coordinates; unknown tz falls back to machine clock). After:
+API vs Skyfield within 0.4° for all three presets.
+
+## 2026-12-06 — PSYCHOACOUSTICS.md renamed SOUND_DESIGN.md
+
+Docs only. References updated in current docs and `osc_to_sound.py`
+comments; older entries below keep the old name.
+
+## 2026-11-20 (2) — docs reorganized
+
+Docs only. `TODO.md` rewritten as concise status; forward-looking
+design material moved to new `DESIGN_NOTES.md`; `v1_redesign.md`
+marked historical; `PSYCHOACOUSTICS.md` waxing/waning material
+rewritten as narrative Part III (§12–15), intro broadened;
+`listen/LISTEN.md` stale moon/venv/Bortle passages fixed;
+`MAX_INTERFACE.md` no longer claims the Python listener consumes every
+address; `CLAUDE.md` doc map and project values updated.
+
+---
+
+## 2026-11-20 — waxing/waning rounds 2–3: anchored ornament, uneven swell
+
+No project code change. Harness as in 2026-11-19 (real `AudioEngine`,
+moon only, 10s clips, 0.3s fades, 3s gaps).
+
+**Ornament:** rest on true pitch; per 5.5s cycle 3s rest → 1s lean →
+0.5s hold → 1s return, ±50 cents (via illumination), twice per clip.
+- Half moon A/B/C, RMS-matched (`0.3264`): rest ~210.3Hz, lean peak
+  ~216.0 / ~203.9Hz.
+- Four phases, real loudness kept: waxing/waning crescent (illum 0.25,
+  rest ~175.3Hz, leans ~180.0 / ~169.9) and gibbous (0.75, ~245.3Hz,
+  ~252.0 / ~237.9). Gibbous ≈ +1.6dB over crescent.
+- Verdict: works as a gesture, "a little rubbery."
+
+**Uneven swell:** pitch fixed at 210Hz; amplitude via
+`/time/night_depth` (night_boost path). 5s cycles — waxing 4s rise /
+1s fall, waning 1s / 4s; target −4dB. RMS-matched (`0.3264`).
+- Measured with envelopes divided by clip A's (the first, raw
+  measurement was contaminated by chorus beating): depth ~3.6dB;
+  rise (10–90%) ~2.30s waxing / ~0.62s waning; waning fall ~2.23s.
+- **Finding:** the chorus beating alone swings the moon's envelope
+  ~7.3dB (25ms frames) — about twice the swell depth.
+- No verdict.
+
+---
+
+## 2026-11-19 — waxing/waning round 1: free pitch drift
+
+No project code change. Real `osc_to_sound.AudioEngine` imported and
+driven block by block; moon only (clouds/stars muted),
+`above_horizon=1`, `is_night=1`, `night_depth=1.0`. Half moon (210Hz);
+drift via illumination, linear in cents, 0 → ±50 cents over 10s.
+
+- A default / B waxing / C waning, 0.3s raised-cosine fades, 3s gaps.
+- RMS-matched to A (`0.3264`). Drift-via-illumination nudges amplitude
+  ≤0.15dB — below JND.
+- FFT (1s windows): A ~209.6 → 210.2Hz, B ~210.2 → 215.8Hz,
+  C ~209.0 → 204.9Hz (expected 216.1 / 204.0).
+- No verdict; led to the anchored-ornament idea.
+
+---
+
+## 2026-11-17 — `requirements.txt`: added `numpy`, pinned versions
+
+`numpy` is imported directly but was only installed transitively —
+now listed. All packages pinned `==` to the working `.venv` (Python
+3.11), read from site-packages rather than `pip freeze` (ROS on
+`PYTHONPATH` pollutes it). Dry-run install: nothing to change.
+
+Docs the same week: planet-motif idea and altitude deferral recorded;
+`LISTEN.md` star-pitch row corrected to include density-strength
+pentatonic quantization.
+
+---
+
 ## 2026-09-02 (4) — `demo_sender.py`: prints which moon phase is currently playing
 
 Requested as a debugging/demo aid. Prints a `[moon]` line

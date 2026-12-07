@@ -1,13 +1,15 @@
-# PSYCHOACOUSTICS.md — the reasoning behind STELLAR AUDIO's pitch choices
+# SOUND_DESIGN.md — the reasoning behind STELLAR AUDIO's sounds
 
 `SCIENCE.md` documents where the *numbers* come from (darkness,
 limiting magnitude, cloud perceptual shaping, moon phase). This
 documents something adjacent but different: once a number reaches
-`listen/osc_to_sound.py`'s `AudioEngine`, why does it get turned into
-*this* sound rather than some other one? The constants in
-`LISTEN.md`'s sonic-parameters table are mostly ear-tuned and
-un-derived — this is the one piece with an actual rationale behind it,
-worth writing down before it's forgotten.
+`listen/osc_to_sound.py`'s `AudioEngine`, why does it become *this*
+sound rather than some other one — and how each sound was actually
+heard on the way there. It deliberately mixes theory (consonance,
+critical bands, pitch memory) with listening judgments ("less like a
+bee, more like an orca"), because most of these choices were
+converged on by ear, with the theory explaining why the ear was right
+— or catching where it was being misled.
 
 ---
 
@@ -338,8 +340,7 @@ it. Side benefit: real phase *names* now feed
 `sky_model.moon_phase_info()` (the same function `Main.py`/
 `stargazer.py` use) for `/moon/phase_index` and `/moon/waxing`, rather
 than placeholder numbers — useful groundwork for whenever the moon
-voice actually starts reacting to waxing/waning (still open, see
-`v1_redesign.md`'s Feature 3b, Layer 2).
+voice actually starts reacting to waxing/waning (Part III).
 
 Building this surfaced a real, separate, pre-existing bug:
 `moon_phase_info()`'s waxing/waning check was substring-based
@@ -352,3 +353,198 @@ were mislabeled before this fix too.
 
 See `CHANGELOG.md` for the dated entries and every verification run
 behind the numbers above.
+
+---
+
+# Part III — The moon's direction: waxing and waning
+
+Part II gave the moon a voice that reads as a presence rather than a
+test tone. Part III is the next question — can that voice tell you
+which way the moon is going — and how the answer has been shifting
+as each attempt was heard.
+
+## 12. The problem: one hearing, nothing to compare against
+
+A sighted person can tell waxing from waning — lit on the right and
+growing toward full, or lit on the left and shrinking (Northern
+Hemisphere) — though even that's subtle: a "D" shape *looks* like
+"decreasing" and means the opposite, which is why an old Latin saying
+calls the moon a liar. By ear, it's harder still. The moon changes too
+slowly to hear changing, and a listener hears one night at a time, so
+any static difference ("waxing sounds slightly brighter") depends on a
+comparison with something that isn't there. Whatever carries
+direction has to be a self-contained *gesture* whose shape says
+"growing" or "shrinking" on its own.
+
+The voice already spends its main dimension, pitch, on illumination.
+How much that pitch can tell a listener is itself limited: without
+absolute pitch, people sort isolated tones into only about 5–7
+categories (absolute-identification research, Pollack, 1950s), though
+memory for the pitch of *familiar* sounds is real and finer than
+expected — non-musicians sing familiar songs within a semitone or two
+of the original key (Levitin, 1994). The moon spans an octave, roughly
+five semitones per new→half→full step, so a regular listener could
+plausibly learn coarse phases; nobody hears 70% versus 80%. (References
+recalled, not re-checked against the texts.)
+
+## 13. Bending the moon: drift, ornament, swell
+
+The obvious first try was the most literal: let the pitch glide up
+slowly when waxing, down when waning — waxing *is* illumination
+rising. Heard at half moon, it raised the question that reframed the
+whole approach:
+*how could you tell 70% illumination from either side if the pitch
+has drifted?* A waxing moon sliding up passes through pitches that
+belong to other nights. Direction and illumination were fighting over
+the same dimension.
+
+The fix was musical: an *ornament*. The moon rests on its true pitch
+and every few seconds leans briefly up (waxing) or down (waning), then
+returns home — the way an ear hears a melody's structural note
+beneath its decoration. Heard at half moon and then across waxing
+crescent, waxing gibbous, waning gibbous and waning crescent, it did
+its job: the resting pitch still said *where*, the lean said *which
+way*. But it didn't sound like the moon anymore — "a little rubbery."
+**"The gesture works from a sonification aspect, but in my mind it is
+killing some aspect of the moon."**
+
+A third try left pitch alone and shaped loudness instead: a slow swell
+with a quick fall (growing) against a quick rise and slow fade, like a
+bell ringing out (fading). Measuring it turned up something about the
+voice itself — the chorus beating that made the moon sound alive
+(§8) already swings its loudness by roughly twice the swell's depth.
+The moon already breathes; a loudness gesture has to be heard through
+that breathing, and it still bends the voice to say something extra.
+
+## 14. Leave the moon alone
+
+That's the thread running through all three. The moon's character was
+hard-won — coaxed over many rounds from a test tone, through "almost
+braying," to "less like a bee, more like an orca" — and every cue that bends it to carry a second meaning spends
+some of that character. So the direction now is to stop manipulating
+the base moon at all and let a *separate*, sparse channel overlay it:
+one voice, one job. For that overlay to belong to the moon rather than
+read as a new object in the sky, it should sit at a consonant interval
+that follows the moon's pitch, and in a register and timbre clear of
+both the moon (up to ~560Hz with its overtone) and the stars
+(350–900Hz). Everything stays mono for now — a loose preference for
+preserving mono over stereo, so nothing leans on spatial cues.
+
+## 15. Landmarks, not a ruler
+
+Separate from direction: can a listener tell *which* phase it is? One
+idea was a faint tone at the new-moon pitch for the moon to be heard
+against — the mapping makes half moon a perfect fifth above it and
+full moon an octave, intervals far easier to recognize than pitches
+heard alone. But two sines too close together beat (below ~15Hz
+apart) or sound rough (within about one critical band, ~40Hz here),
+so the reference would only read cleanly above roughly a third
+illumination — and it's a continuous extra voice. A well-known song
+that opens on a fifth was briefly floated as a teaching hook and
+dropped: it's a song about a *star*, and borrowing star material for
+the moon doesn't sit right astronomically.
+
+The favored direction instead: short motifs for **new and full moon
+only**. They're exact points, and they carry far higher perceptual
+status for sighted people than anything in between — nobody remarks
+on a 70% gibbous, everyone notices a full moon. Marking only the
+landmarks mirrors how the moon is actually experienced, and gives the
+"new moon as calendar event" idea (§10) a shape. Built and heard —
+see §17.
+
+## 16. A faint third: major for waxing, minor for waning
+
+Of the overlay shapes on the table (a companion tone that moves, a
+short rising/falling figure, a faint major or minor third), the
+figure was set aside on purpose — **"I'd preserve note figure for New
+Moon and Full Moon motifs"** — and the third went first. It borrows
+the oldest musical code for light and dark: a major third reads
+bright, a minor third darker, which also echoes the bright and dark
+fortnights of the lunar month (*shukla* and *krishna paksha*). The
+interval follows the moon: it sits two octaves and a third above
+whatever pitch the moon is on (×5 for major, ×4.8 for minor), high
+enough to stay clear of the moon and its overtone and, for most of
+the month, above the stars. At exactly new and full the moon has no
+direction to tell, so the third falls silent for the nights the moon
+*looks* new or full (about a day and a half either side) — **"New moon
+doesn't have this, nor does full moon, so thats good"** — leaving
+those nights free for the landmark motifs.
+
+The first hearing, a steady third held at half moon, settled the
+information question straight away but not the listening one: **"I
+like it but its not super pleasant to listen to."** A constant extra
+tone is a lot to ask of an ear for a whole night. Letting it breathe —
+fading in, holding, fading out, then a stretch of silence — fixed the
+presence problem, and the direction read cleanly: **"I can tell which
+ones waxing (#1) and waning (#2) that's great work."** What was left was
+character: **"too distinct and not mellow or ethereal enough."**
+
+The theory explains why. A near-pure tone around 1kHz is, almost
+literally, what a test tone is, and the moon's chorus — tuned in fixed
+Hz to make a 140–280Hz voice breathe — is a vanishingly small detune
+two octaves up, so the overlay came out glassy and exact. Two
+remedies seemed obvious, and measurement corrected both before
+anything reached the ear. Spreading the voices a few cents apart, like
+a synth pad, didn't make the tone smoother — detuned sines always beat;
+a wider spread just beats faster. A reverb, the classic sound of
+distance, didn't remove the slow waver either (it averages over a
+fraction of a second; the waver is slower than that), and a naively
+built one quietly colored individual pitches, so the major and minor
+thirds came out at different loudnesses — a cue that would have
+carried direction by accident. Flattening the reverb's response and
+using it wet-only fixed that. Together, the shimmer's quick beating
+and the reverb's smearing turned the overlay from a pinpoint into a
+haze: **"Very atmospheric."**
+
+The rest was level and pacing, taken in small steps downward, with
+each breath made shorter and the silences longer, until: **"I love
+it!"** It sits well below the moon and isn't easy to catch in the full
+mix — which is intended: **"I also want it not super easy to listen
+to,"** and with stars and clouds on, **"it isn't easy but I don't
+mind it."** One open caution, in the user's own words: **"I hope its
+not because I have better sensitivity since I've been working on
+this."** Trained ears do hear faint cues more readily, so it's worth
+hearing once through fresh ears before the demo; the level is one
+number if it needs to come up.
+
+## 17. Landmarks: a magical full moon, a grungy new moon
+
+The landmark motifs took the note figure that had been held back for
+them: short figures that play only on the nights the moon *looks* new
+or full — the same ±1.5-day windows where the thirds fall silent, so
+the two never overlap — once soon after the window opens and then
+every fifteen seconds. Both are built on one note: full moon's pitch
+is exactly an octave above new moon's, so the two motifs share the
+moon's own pitch class, up in the register the thirds leave free.
+
+Planning them surfaced a piece of astronomy that reshaped the design.
+A new moon is never in the night sky — it sits between us and the Sun,
+rising and setting with it, its lit face turned away. Followed
+strictly, the new-moon motif would almost never play at night. But
+§10's reasoning already pointed the other way: new moon matters less
+as a light level than as the start of the lunar month, often the most
+significant night of the cycle. So both motifs mark the *calendar*,
+not the horizon, and play whether or not the moon is up — **"I think
+your idea of having the motif nonetheless is extraordinary."** (The
+same holds by day: STELLAR AUDIO can run in daylight too — **"you'll
+have to pretend sun doesn't exist."**)
+
+The first sketch was plain: three clean notes rising for full moon, a
+fifth falling for new. Heard over the real moon, the full-moon figure
+already worked but had an unwanted familiarity — **"Full moon is
+already good, like a fairy tale washing machine"** — and the request
+was to make full moon **"more magical"** and new moon **"more
+grungy."** An appliance chime is clean near-pure tones in an evenly
+ticking arpeggio; the magic came from undoing exactly that. The notes
+now unfold rather than tick (each gap a little longer than the last),
+each one shimmers with the same few-cents spread as the thirds — so it
+belongs to the same family — with a faint sparkle an octave above, and
+is heard mostly through the reverb. New moon went the other way: an
+octave lower, a rich saw-like tone driven into saturation, two copies
+roughening against each other, a gritty attack, darkened, and drier —
+closer, less ethereal. Grit up near 1–2kHz would just have been
+shrill; it needed the lower octave to sound grungy. **"I like it!!"**
+
+In the full mix, every fifteen seconds: **"I think its good. A bit
+fully populated now, and I'll have to adjust once planets come about
+but that's a different battle."**

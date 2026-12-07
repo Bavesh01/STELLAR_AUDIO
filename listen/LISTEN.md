@@ -8,8 +8,8 @@ because it gates when the moon voice is audible. It listens on the same
 two OSC ports the Python data-fetchers send to, and turns the numbers
 into sound directly through your speakers — no Max/MSP install required.
 
-It is deliberately basic: one sine drone for the moon, one filtered-noise
-bed for clouds, and short decaying "blip" grains for stars. See
+It is deliberately simple: a three-voice detuned drone for the moon, one
+filtered-noise bed for clouds, and short decaying "blip" grains for stars. See
 [README.md](../README.md) for what the full Max patch does instead —
 that side still gets the full data set (wind, sky color, per-star
 positions); this demo intentionally doesn't.
@@ -23,6 +23,12 @@ python3 -m venv .venv          # if you haven't already
 source .venv/bin/activate
 pip install -r requirements.txt
 ```
+
+Every terminal you run these scripts in needs the virtual environment —
+your prompt should start with `(.venv)`. If it doesn't, either
+`source .venv/bin/activate` again, or call its Python directly
+(`.venv/bin/python listen/osc_to_sound.py`). Running with the system
+`python3` instead gives `ModuleNotFoundError: No module named 'pythonosc'`.
 
 Audio playback shells out to `paplay` (PulseAudio, on most Linux desktops)
 or falls back to `aplay` — both are already on this machine, so no extra
@@ -57,13 +63,15 @@ python listen/osc_to_sound.py
 You should hear the moon drone step through New → First Quarter → Full
 → Last Quarter → repeat (20s each — a static hold per phase, not a
 continuous sweep, so each one can be judged on its own), a cloud noise
-bed drifting in volume and dullness, and star "twinkle" blips at a
+bed switching between light (`0.25`) and moderate (`0.5`) cloud every
+30s (`CLOUD_LEVELS_PERCEPTUAL`, `CLOUD_HOLD_S`), and star "twinkle" blips at a
 pace set by the fixed darkness value (dense/frequent near pristine,
 sparse/rare near light-polluted — a heavily light-polluted default
 location like Boston will sound noticeably sparse). Ctrl+C either one
 to stop.
 
 `demo_sender.py` prints a `[moon]` line each time the phase changes
+(and a `[clouds]` line each time the cloud level switches)
 (`Now playing: FIRST_QUARTER (illumination=0.50, ...)`) — useful both
 for confirming the schedule is actually correct and for narrating a
 live demo without counting seconds yourself.
@@ -80,18 +88,11 @@ The 9 classes are spaced for **evenly perceived audible steps** —
 `demo_sender.py`'s `BORTLE_DARKNESS` table, not
 `sky_model.darkness_for_bortle()` (that one's the scientifically
 literal inverse, still there for other uses, just not this control).
-This took two attempts to get right: evenly spacing darkness sounds
-badly uneven once it passes through the exponential density curve
-(Bortle 9-4 barely move, then it explodes toward 1); evenly spacing
-*density* still wasn't enough, because density's relationship to
-actual audible grain activity is *itself* sharply nonlinear (~28x
-range, mostly concentrated in the top 15% of density). The current
-table targets evenly log-spaced grain count instead, measured via
-Monte Carlo against the real spawn logic — consecutive Bortle steps
-now sit at a consistent ~1.5x grain-activity ratio. See `CHANGELOG.md`
-for the full measurement trail and why the darkness values themselves
-end up heavily compressed near `1.0` for most classes (expected, not a
-bug — that's the real shape of the underlying nonlinearity).
+The table targets evenly log-spaced *audible grain activity* (each
+step ≈ 1.5× the last), because neither evenly spaced darkness nor
+evenly spaced density sounded even through the nonlinear density
+curve. That's why most classes' darkness values sit compressed near
+`1.0` — expected, not a bug. Measurement trail in `CHANGELOG.md`.
 
 While `osc_to_sound.py` is running in an actual interactive terminal (not
 piped/redirected), press a key to toggle:
@@ -123,6 +124,19 @@ source .venv/bin/activate
 python "Python Files/Main.py"
 ```
 
+Location comes from your IP address. To hear somewhere else instead
+(e.g. a dark-sky site for contrast), name a preset — `grandcanyon`,
+`bryce`, or `boston` — or give coordinates by hand:
+
+```bash
+python "Python Files/Main.py" grandcanyon
+python "Python Files/Main.py" --lat 37.5930 --lon -112.1871 --name "Bryce Canyon" --tz America/Denver
+```
+
+Give `--tz` with hand-entered coordinates (presets already know theirs):
+the moon service reads the time as local time *at the site*, so without
+it a remote site's moon is computed for the wrong moment.
+
 then, in another terminal:
 
 ```bash
@@ -141,8 +155,10 @@ All of the mapping logic lives in `AudioEngine.render_block()` in
 
 | Data                          | Sound                                                              |
 |-------------------------------|---------------------------------------------------------------------|
-| `/moon/illumination`          | Drone pitch: 140 Hz (new moon) → 280 Hz (full moon), plus a quiet octave-up overtone for audibility on small speakers |
+| `/moon/illumination`          | Drone pitch: 140 Hz (new moon) → 280 Hz (full moon), three slightly detuned voices (chorus), each with a quiet octave-up overtone for audibility on small speakers; also slightly louder toward full |
 | `/moon/above_horizon`         | Drone fades to silent when the moon is below the horizon            |
+| `/moon/illumination` (new/full) | Landmark motifs: a magical rising figure near full moon, a grungy falling fifth near new moon, every 15 s — regardless of horizon |
+| `/moon/waxing`                | A faint, breathing overlay two octaves and a third above the moon: major third when waxing, minor third when waning; silent near new/full moon |
 | `/time/night_depth`, `is_night` | Boosts the moon drone's loudness at night                        |
 | `/clouds/density_perceptual`   | Noise bed loudness *and* how muffled/dull it sounds — more cloud = duller, like a blanket over the sky (see SCIENCE.md for the gamma curve this value already has applied before it gets here) |
 | `/stars/darkness`             | Drives a **single** twinkle generator — not one per star, there's no per-star data in this demo at all. Both how often a blip fires and how many can sound at once (`MIN_GRAINS=2` .. `MAX_GRAINS=10`) scale with darkness, so a light-polluted sky feels sparse and a pristine one feels busy, not just quieter. |
@@ -163,10 +179,8 @@ README.md):
 - `/sky/r`, `/sky/g`, `/sky/b`, `/sky/warmth`, `/sky/brightness`
 - `/clouds/size`, `/clouds/movement`, `/clouds/visibility`, raw `/clouds/density`
 - `/stars/star<N>/*` (per-star position/magnitude/distance)
-- `/moon/phase_index`, `/moon/waxing` — sent by `Main.py`/`stargazer.py`/
-  `demo_sender.py` but nothing here listens for them yet; the moon voice
-  is still illumination-only. Making waxing/waning actually audible
-  (e.g. a slow pitch-drift direction) is still open.
+- `/moon/phase_index` — sent by `Main.py`/`stargazer.py`/`demo_sender.py`
+  but not used here.
 - Actual granular synthesis (the Max patch's `Noise_Granulator.maxpat` records
   and grain-plays real audio buffers; this script only shapes white noise)
 
@@ -195,7 +209,7 @@ the whole range up didn't fix it). Now 3 slightly detuned copies of
 the fundamental+overtone, the same chorus mechanism that makes a choir
 sound like more than one voice. Full design rationale, including why
 two earlier attempts (bare register shift; cents-based detuning) fell
-short, in `PSYCHOACOUSTICS.md`.
+short, in `SOUND_DESIGN.md`.
 
 | Parameter | Value | Driven by |
 |---|---|---|
@@ -207,6 +221,37 @@ short, in `PSYCHOACOUSTICS.md`.
 | Amplitude target | `(0.30 + 0.16 × illumination) × night_boost`, forced to `0` when below the horizon or muted. Floor raised twice (`0.10 → 0.26 → 0.30`) via incremental listening, each round chasing new moon still feeling under-audible — see `CHANGELOG.md` for the trail | `/moon/illumination`, `/moon/above_horizon` |
 | Night boost | `0.5 + 0.5 × night_depth` if `/time/is_night`, else a flat `0.5 + 0.5 × 0.15 = 0.575` | `/time/is_night`, `/time/night_depth` |
 | Amplitude smoothing | one-pole toward target, `15%` of the gap closed per block (~a few blocks to settle, avoids clicks on sudden changes) | — |
+
+**Moon — waxing/waning overlay** (`MOON_THIRD_*`; story in `SOUND_DESIGN.md` §16)
+
+Separate from the moon voice, which it never alters. Scales with the
+moon's amplitude, so it's silent whenever the moon is (below horizon,
+or `m` muted). Set `MOON_THIRD_OVERLAY_ENABLED = False` to turn it off.
+
+| Parameter | Value | Driven by |
+|---|---|---|
+| Interval | moon × `5.0` (2 octaves + major third) waxing, × `4.8` (2 octaves + minor third) waning → ~700–1400 Hz | `/moon/waxing`, `/moon/illumination` |
+| Shimmer | 5 sine voices at `[-7, -3, 0, +4, +8]` cents, each drifting ±`2/1.5/0/1.5/2` cents on `7/13/–/17/19 s` periods, weighted `[0.6, 0.8, 1.0, 0.8, 0.6]` | — |
+| Breathing | raised-cosine `3.5 s` in, `1 s` hold, `3.5 s` out, then silence; repeats every `14 s` | — |
+| Reverb | mono convolution, `2.5 s` RT60, `30 ms` predelay, magnitude-flattened (so major/minor play at equal loudness); **wet only** — mixing dry back in comb-filters a steady tone | — |
+| Level | `MOON_THIRD_LEVEL 0.15 × MOON_THIRD_REVERB_GAIN 0.5757` of the moon's amplitude — peaks ~36 dB under the moon | — |
+| New/full silence | silent below `2.5%` / above `97.5%` illumination (~±1.5 days), full strength from `6.9%` / up to `93.1%` (~±2.5 days), raised-cosine between; smoothed `5%`/block so phase jumps fade | `/moon/illumination` |
+
+**Moon — new/full landmark motifs** (`MOON_MOTIF_*`; story in `SOUND_DESIGN.md` §17)
+
+Built once at engine startup (~1.5 s), then played back. Silenced by
+`m`; otherwise independent of the horizon (calendar landmarks). Set
+`MOON_MOTIF_ENABLED = False` to turn them off.
+
+| Parameter | Value | Driven by |
+|---|---|---|
+| Windows | new: illumination below `2.5%`; full: above `97.5%` — the same ~±1.5 days where the thirds overlay is silent | `/moon/illumination` |
+| Timing | first `2 s` after entering a window, then every `15 s`; a started motif always finishes (demo mode: twice per 20 s phase) | — |
+| Pitch | root `1120 Hz` (= full moon × 4 = new moon × 8) | — |
+| Full moon ("magical") | root → major third → fifth at `0 / 0.55 / 1.25 s`; each note 5-voice shimmer (`[-7, -3, 0, +4, +8]` cents), `60 ms` attack, `2.2 s` decay, faint octave sparkle (`0.18×`); `80%` reverb | — |
+| New moon ("grungy") | falling fifth `840 → 560 Hz` at `0 / 0.8 s`; saw-like (8 harmonics), two copies ±`7 Hz`, `tanh(3x)` saturation, noise grit on attack, low-passed at `1800 Hz`, `1.4 s` decay; `40%` reverb | — |
+| Reverb | same flattened `2.5 s` reverb as the overlay, applied once at build time | — |
+| Level | `MOON_MOTIF_FULL_GAIN 0.04391`, `MOON_MOTIF_NEW_GAIN 0.04120` — each calibrated through the limiter to `-26 dB` RMS over its first `1.5 s` | — |
 
 **Clouds — filtered noise bed**
 
@@ -227,7 +272,7 @@ short, in `PSYCHOACOUSTICS.md`.
 | Cooldown between blip attempts | `2.5s` (density 0) down to `0.08s` (density 1) — this, not just trigger probability, is what actually bounds max audible busyness | derived from density |
 | Trigger probability | `0.15` (density 0) → `0.85` (density 1) — checked once per cooldown window | derived from density |
 | Simultaneous-grain ceiling | `MIN_GRAINS = 2` (density 0) → `MAX_GRAINS = 10` (density 1) | derived from density |
-| Per-grain frequency | uniform random `350–900 Hz`, picked fresh at spawn | — |
+| Per-grain frequency | uniform random `350–900 Hz`, picked fresh at spawn, then pulled toward the nearest major-pentatonic note (root `350 Hz`) with strength `= density` — fully free on a sparse sky, fully snapped on a pristine one (see `SOUND_DESIGN.md`) | derived from density |
 | Per-grain pan | uniform random `-1..1` (hard L/R spread), picked fresh at spawn | — |
 | Per-grain envelope | `exp(-age / tau) × 0.25`, `tau = 0.18s` (decay time constant) | — |
 | Per-grain lifetime | `0.5s`, then culled regardless of remaining envelope | — |

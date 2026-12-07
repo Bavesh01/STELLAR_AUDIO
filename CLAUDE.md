@@ -1,103 +1,122 @@
 # CLAUDE.md — working notes for Claude sessions on this project
 
-This file captures *process and style*, not project state — for what's
-actually built and why, read the docs below and don't ask the user to
-re-explain state that's already written down.
+What the project is for, what the user values, how they work, and
+where things are written down. Project *state* lives in the docs
+below — read them rather than asking the user to re-explain.
 
-## Doc map — read before assuming
+## What STELLAR AUDIO aims to be
 
-- `README.md` — setup, architecture, OSC address reference.
-- `SCIENCE.md` — the real astronomy/math models (`sky_model.py`):
-  equations, sources, known limitations.
-- `PSYCHOACOUSTICS.md` — *why* specific sounds were chosen (design
-  reasoning — pentatonic quantization, moon detuning, the "earned, not
-  decorative" principle). User-facing; see "Doc economy" below.
-- `CHANGELOG.md` — dated, procedural record of every change: exact
-  constants, exact test methodology, exact numbers.
-- `v1_redesign.md` — the living plan doc, status-tracked per feature.
-- `TODO.md` — tracked status per top-level item, checkpoint notes.
-- `MAX_INTERFACE.md` — OSC contract handoff spec for the Max/MSP
-  collaborator (currently away) — self-contained.
+A sonification of the real night sky above the listener — moon,
+visible stars, cloud cover — built first for visually impaired people,
+so they can experience what sighted people take in at a glance. The
+goal is that a listener can *feel a difference and point out data*
+("a few dim stars or a celestial ocean"), not decode a dashboard. It
+should be genuinely pleasant to listen to, but beauty has to be earned
+by the sky, not painted on. The Python listener is the working sound
+engine for now; the Max/MSP side is paused while its collaborator is
+away. It can run by day too ("pretend sun doesn't exist"). A demo for a blind/low-vision audience is upcoming
+(`TODO.md` → Demo prep).
 
-## Doc economy — where detail belongs
+## What the user values
 
-`PSYCHOACOUSTICS.md`/`SCIENCE.md` are user-facing and should read as
-genuine domain engagement (real grounding — critical bands, scale
-theory, real astrophysics) — **not** as an implementation log.
-Granular tactical detail (exact increment steps, Hz-vs-cents mechanics,
-iteration counts) belongs in `CHANGELOG.md`. This was explicit,
-corrected feedback (2026-09 session) after `PSYCHOACOUSTICS.md` Part II
-over-explained small tactical calls as if they were design philosophy —
-keep future entries in those two files proportionate to their actual
-conceptual weight, even when the underlying work involved a lot of
-fiddly iteration.
+- **Earned, not decorative.** Richness appears only when the data is
+  genuinely rare or notable (dense pristine sky → consonance; a
+  notable night → more going on). See `SOUND_DESIGN.md` §4, §10.
+- **Translation, not transcription.** Licence to emphasize meaning —
+  e.g. new moon's cultural/calendrical weight — over 1:1 data mapping.
+- **The sky as experienced.** Sonify what a ground observer actually
+  perceives, not textbook facts. Orbital periods were rejected for
+  planets because nobody sees a planet orbit.
+- **Astronomical honesty.** The user has an astronomy background and
+  will reject category errors — e.g. a song about a *star* used as a
+  hook for the *moon*. Check which sky object a reference belongs to
+  before proposing it.
+- **Character is hard-won; protect it.** The moon voice took many
+  rounds to become a presence rather than a test tone. Cues that bend
+  an existing voice to carry extra meaning tend to cost character
+  (the waxing/waning ornament felt "rubbery"); a separate channel is
+  often preferred. Don't assume, though — ask.
+- **Economy vs. richness — an open tension, held deliberately.** Every
+  extra simultaneous dimension risks masking the others, and moon +
+  stars already hit a perceptual ceiling. New voices are worth
+  exploring but not free; don't build speculative multi-voice ideas
+  without confirming scope.
+- **Mono over stereo**, loosely, for now. **No altitude sonification**
+  for a good while.
+
+## How the user works
+
+- **Converges by ear.** Decisions come from listening, and the user
+  often finds the reframing question themselves ("how could you tell
+  70% from either side if the pitch has drifted?"). Offer theory and
+  measurement in support, give a recommendation, then let the ear
+  decide.
+- **Isolate first, compare when useful.** New options usually get
+  heard individually first (so each verdict belongs to one idea);
+  side-by-side comparisons come when the user wants them. Follow their
+  lead rather than enforcing either.
+- **Their verdicts are their own.** Record judgments in their words,
+  and don't upgrade "set aside" to "rejected," invent a rationale they
+  didn't give, or log a verdict they didn't state.
+- **Small steps.** Has been burned by "jarring" overcorrection — climb
+  parameters in small, deliberate increments.
+
+## Doc map — what goes where
+
+- `README.md` — setup, architecture, OSC reference. **The user
+  maintains it; don't edit unless asked.**
+- `TODO.md` — **status only**, concise: what's done, in progress,
+  next; demo checklist. Pointers, not narrative.
+- `SOUND_DESIGN.md` — the story of each sound: theory (consonance,
+  critical bands, pitch memory) mixed *by design* with the user's
+  listening judgments and how they converged ("less like a bee, more
+  like an orca"). Narrative, in the user's voice — not a mechanical
+  table of decisions. Not an implementation log: exact increments and
+  iteration counts go to `CHANGELOG.md`.
+- `DESIGN_NOTES.md` — ideas and plans not yet built or heard
+  (overlay candidates, landmark motifs, planets, ensemble analysis).
+  When something gets built and heard, its story moves to
+  `SOUND_DESIGN.md`.
+- `SCIENCE.md` — the astronomy/math in `sky_model.py`: equations,
+  sources, limitations.
+- `CHANGELOG.md` — dated, procedural, exhaustive for code and tests
+  (exact constants, methodology, numbers) but **succinct**: doc-only
+  changes get a line or two, no padding.
+- `listen/LISTEN.md` — how to run and tune the Python listener, plus
+  its parameter reference.
+- `MAX_INTERFACE.md` — self-contained OSC handoff spec for the Max side.
+- `v1_redesign.md` — **historical** v1 plan; not maintained.
+- `AI_DISCLOSURE.md` — the project's AI-use statement.
+- `DEMO_PREP.md` — the user's personal demo Q&A (git-ignored).
 
 ## Verification discipline — measure, don't assert
 
 - Diagnose with real measurement before proposing a fix: FFT for
-  timbre complaints, RMS for loudness claims, computed beat
-  frequencies for detuning issues, Monte Carlo for nonlinear curves —
-  not reasoning from first principles alone.
+  timbre, RMS for loudness, computed beat frequencies for detuning,
+  Monte Carlo for nonlinear curves.
 - Verify against the *real* implementation (`AudioEngine`,
-  `sky_model.py` functions), not just a simplified scratch
-  reimplementation, before calling something confirmed.
-- After a fix, re-verify it actually holds — e.g. re-test in the full
-  mix (real clouds+stars through the shared limiter), not just the
-  isolated condition that prompted the fix.
-- Clean up test artifacts after every live audio/OSC test — kill
-  processes, confirm ports are free. The user runs live sessions
-  alongside this work; don't collide with them.
+  `sky_model.py`), not a scratch reimplementation. Watch for the
+  moon's own chorus beating contaminating envelope measurements —
+  divide by a reference clip's envelope.
+- After a fix, re-verify in the full mix (clouds + stars through the
+  shared limiter), not just the isolated case.
+- Clean up after every live audio/OSC test — kill processes, confirm
+  ports 7400–7402 are free. The user runs live sessions alongside.
 
-## A/B testing conventions for sound-design changes
+## A/B testing conventions
 
-- Loudness-match candidates before playing them — never let a
-  candidate win by simply being louder.
-- Prefer static/held test cases over continuous sweeps when what's
-  under test is timbre/character, not motion — a moving parameter
-  becomes its own confound ("the speed of frequency increasing... is
-  messing with my head").
-- Insert real silent gaps between A/B samples, not just a print
-  statement — back-to-back comparison doesn't give enough time to
-  register a difference.
-- Small, deliberate increments when climbing a parameter (e.g. `+0.04`
-  steps) rather than big jumps — this user has been burned by
-  "jarring" overcorrection before.
-
-## Design philosophy — "earned, not decorative"
-
-Sonic richness/complexity should be *earned* by the underlying data
-being genuinely rare or notable — not applied uniformly as decoration.
-See `PSYCHOACOUSTICS.md` §4 and §10. Related: "translation, not
-transcription" — the project has explicit license to emphasize
-meaning/significance (e.g. new moon's cultural/calendrical weight)
-over literal 1:1 data transcription. This is a deliberate stance, not
-a shortcut — keep new sound-design decisions consistent with it rather
-than reinventing the principle per-feature.
-
-## Economy vs. richness — an active, unresolved tension
-
-Every additional simultaneously-mapped sonic dimension risks masking
-the others, and the ensemble (moon + stars together) is already
-hitting a real perceptual ceiling with relatively little going on.
-Treat new sonification ideas (e.g. a "moon chord," altitude-driven
-panning) as genuinely worth pursuing but not free — hold this tension
-explicitly rather than adding dimensions on enthusiasm alone, and
-don't build speculative multi-voice ideas from a TODO note without
-confirming scope first.
+- Loudness-match competing candidates (RMS) before playing — never let
+  one win by being louder. (Different *phases* of the same mapping keep
+  their real loudness.)
+- Held/static cases over sweeps when judging character — a moving
+  parameter becomes its own confound.
+- Real silent gaps between samples (~3s), not back-to-back.
+- Render through the real engine with the venv's Python
+  (`.venv/bin/python`), play with `paplay`. Playing audio for the user
+  during iteration is the expected workflow.
 
 ## Privacy
 
-Don't include identifying/personal details about the user's
-collaborator (full name, specific institution, credentials, etc.) in
-any project file without explicit permission — even when volunteered
-in conversation. Generic references ("a collaborator," "the Max/MSP
-side") are fine; specifics are not unless asked for directly.
-
-## Running audio work
-
-`listen/osc_to_sound.py` (Max-free Python listener) and
-`listen/demo_sender.py` (fake data / teaching aid) are the primary
-tools for auditioning sound-design changes without Max or API keys.
-Real playback goes through `paplay`/`aplay` — actually playing audio
-for the user during sound-design iteration is the expected workflow
-here, not an edge case to avoid asking about.
+Don't put identifying details about the user's collaborator (name,
+institution, credentials) in any project file without explicit
+permission, even if volunteered. Generic references are fine.

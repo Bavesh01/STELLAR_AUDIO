@@ -1,5 +1,11 @@
 # STELLAR AUDIO — v1 Redesign
 
+> **Historical (as of 2026-11-20).** This was the v1 implementation
+> plan; its status markers are no longer maintained and parts are out
+> of date (e.g. Feature 3b's description of the moon voice predates
+> the chorus work). Live status: `TODO.md`. Sound-design reasoning:
+> `SOUND_DESIGN.md`. Forward-looking ideas: `DESIGN_NOTES.md`.
+
 Implementation plan for the items marked "enough for v1" in `TODO.md`
 (Aug 6 2026). Scoped to three sonification upgrades — stellar density,
 perceptual cloud cover, defined moon phases — plus the two "Demo"
@@ -181,7 +187,7 @@ immediately:
   new/half, since it sits an octave higher), fixed by switching to
   fixed-**Hz** offsets instead, which keep the beat roughly constant
   across the whole range. Full story, including the two attempts that
-  fell short and why, in `PSYCHOACOUSTICS.md` Part II §7-9.
+  fell short and why, in `SOUND_DESIGN.md` Part II §7-9.
 - 🟡 **Slow modulation ("breathing").** Partially covered as a side
   effect — each detuned voice's offset already drifts slowly via an
   independent LFO (so the *beat itself* isn't static), which was
@@ -193,7 +199,7 @@ immediately:
 - ⬜→(tested twice, not changed) **Register.** First tested via A/B
   (140–280Hz vs. 300–600Hz, same waveform) while diagnosing the
   "electronic" complaint — confirmed register placement wasn't the
-  cause (chorus/stasis was), see `PSYCHOACOUSTICS.md` §7. Retested more
+  cause (chorus/stasis was), see `SOUND_DESIGN.md` §7. Retested more
   thoroughly later, independent of that complaint — 4 further
   candidates (300–600, 600–1200, 200–400, 220–350Hz), informed by real
   vocal-range and instrument reference points rather than arbitrary —
@@ -201,12 +207,12 @@ immediately:
   Kept as-is, now confirmed twice.
 
 **2. Character earned by real data** — same "earned, not decorative"
-principle as the star-pitch pentatonic work (`PSYCHOACOUSTICS.md` §4):
+principle as the star-pitch pentatonic work (`SOUND_DESIGN.md` §4):
 - ⬜ **Waxing vs. waning shaping trajectory.** Still not consumed —
   `/moon/phase_index`/`/moon/waxing` are sent (and, as of this pass,
   `demo_sender.py`'s fake data now cycles through real phase names via
   `sky_model.moon_phase_info()` rather than placeholder numbers, see
-  `PSYCHOACOUSTICS.md` §11) but nothing in `osc_to_sound.py` reacts to
+  `SOUND_DESIGN.md` §11) but nothing in `osc_to_sound.py` reacts to
   either yet.
 - 🟡 **New moon vs. full moon differing beyond raw illumination.**
   Partially addressed, differently than originally envisioned: rather
@@ -215,7 +221,7 @@ principle as the star-pitch pentatonic work (`PSYCHOACOUSTICS.md` §4):
   listening, not derived) to a middle ground between "near-silent
   realism" and "always perceptible" — new moon is still quieter than
   full moon (~65% of its loudness) but no longer reads as barely-there.
-  See `PSYCHOACOUSTICS.md` §10 for the reasoning and the two
+  See `SOUND_DESIGN.md` §10 for the reasoning and the two
   philosophically different directions that were on the table.
 
 Sequencing note, now that Layer 1 is mostly done: Layer 2's remaining
@@ -223,7 +229,7 @@ piece (waxing/waning as audible trajectory) is the natural next step —
 the phase-cycle data groundwork from `demo_sender.py`'s rebuild is
 already in place to test it against. See `TODO.md` item 3 for the
 tracked status of this plan, `CHANGELOG.md` for every dated change and
-verification, and `PSYCHOACOUSTICS.md` Part II for the full reasoning
+verification, and `SOUND_DESIGN.md` Part II for the full reasoning
 trail.
 
 ## Application features (Demo)

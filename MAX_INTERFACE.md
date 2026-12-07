@@ -27,9 +27,10 @@ patch before starting `Main.py`.
 
 See [SCIENCE.md](SCIENCE.md) for what each computed value actually
 means, [CHANGELOG.md](CHANGELOG.md) for when each address was added,
-and [listen/LISTEN.md](listen/LISTEN.md) for the equivalent contract
-against the Max-free Python listener (which *is* fully wired to all of
-this already — this doc is specifically about the gap on the Max side).
+and [listen/LISTEN.md](listen/LISTEN.md) for the Max-free Python
+listener — which deliberately consumes only a v1 subset (moon
+illumination/horizon, perceptual clouds, darkness, time) and ignores
+the rest; this doc is specifically about the gap on the Max side.
 
 ---
 
